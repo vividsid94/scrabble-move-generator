@@ -102,6 +102,9 @@ type GenerateMovesResponse struct {
 	// see decideGeneratePauseReason. omitempty keeps every other caller's
 	// response identical to before this field existed.
 	PauseReason string `json:"pauseReason,omitempty"`
+	// Difficulty ("easy" | "medium" | "hard") is set only alongside
+	// PauseReason - see puzzle_difficulty.go.
+	Difficulty string `json:"difficulty,omitempty"`
 	// Lexicon echoes back which lexicon actually generated these moves,
 	// matching every other endpoint's response.
 	Lexicon string `json:"lexicon,omitempty"`
@@ -511,6 +514,9 @@ func generateMovesHandler(w http.ResponseWriter, r *http.Request) {
 		PauseReason: decideGeneratePauseReason(responseMoves, req.PauseMode),
 		Lexicon:     lexiconName,
 	}
+	if resp.PauseReason != "" {
+		resp.Difficulty = decidePuzzleDifficulty(responseMoves, lexiconName)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
 }
@@ -541,6 +547,11 @@ func validateMovesRequest(req *GenerateMovesRequest) string {
 // tiles in the bag, every exchange, sorted best-first by score + leave and
 // cut to req.TopN. Returns the moves, the raw generated-move count, and
 // the lexicon actually used.
+//
+// logMoveCounts prints one line per call; bulk local jobs
+// (difficulty_data_test.go) switch it off.
+var logMoveCounts = true
+
 func rankMovesForRequest(req GenerateMovesRequest) ([]Move, int, string, error) {
 	// Request-scoped lexicon - see resolveLexicon.
 	gd, lexiconName, err := resolveLexicon(req.Lexicon)
@@ -582,7 +593,9 @@ func rankMovesForRequest(req GenerateMovesRequest) ([]Move, int, string, error) 
 	// on the caller sending poolSize.
 	emptyBag, opponentRackPoints := emptyBagFromBoard(bd, req.Rack)
 	
-	fmt.Printf("Generated %d moves for rack '%s'\n", len(moves), req.Rack)
+	if logMoveCounts {
+		fmt.Printf("Generated %d moves for rack '%s'\n", len(moves), req.Rack)
+	}
 
 	// rankedMove is a lightweight local scoring wrapper - unlike simulate.go's
 	// scoredCandidate, this never needs to actually play a move on a board, so
