@@ -368,6 +368,7 @@ func main() {
 	http.HandleFunc("/champ-moves", champMovesHandler)
 	http.HandleFunc("/board-metrics", boardMetricsHandler)
 	http.HandleFunc("/bot-turn", botTurnHandler)
+	http.HandleFunc("/puzzle-run", puzzleRunHandler)
 	http.HandleFunc("/drawback-moves", drawbackMovesHandler)
 	http.HandleFunc("/drawback-loss", drawbackLossHandler)
 	http.HandleFunc("/proxy", proxyHandler)
