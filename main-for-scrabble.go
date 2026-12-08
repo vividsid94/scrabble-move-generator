@@ -372,7 +372,6 @@ func main() {
 	http.HandleFunc("/endgame-run", endgameRunHandler)
 	http.HandleFunc("/drawback-moves", drawbackMovesHandler)
 	http.HandleFunc("/drawback-loss", drawbackLossHandler)
-	http.HandleFunc("/proxy", proxyHandler)
 
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -380,7 +379,9 @@ func main() {
 	}
 	fmt.Printf("\n🚀 Macondo MoveGen Service running on :%s\n", port)
 	// gzipHandler (gzip.go) compresses responses for clients that accept it.
-	log.Fatal(http.ListenAndServe(":"+port, gzipHandler(http.DefaultServeMux)))
+	// requireInternalKey (internal_key.go) locks the expensive calls to
+	// whiffers-api once INTERNAL_API_KEY is set.
+	log.Fatal(http.ListenAndServe(":"+port, requireInternalKey(gzipHandler(http.DefaultServeMux))))
 }
 
 func initService() error {
