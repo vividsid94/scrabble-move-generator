@@ -274,7 +274,7 @@ var drawbacks = []DrawbackDef{
 		Description: "Every word you form, cross-words included, must start with a letter you haven't started a word with before.",
 		Rule:        DrawbackRule{Type: "uniqueStartingLetterPerWord"}},
 	{ID: 14, Name: "Quota", NameSource: "claude",
-		Description: "Randomly assigned 2 numbers 1-7 each turn; must use exactly that many tiles (exchanges count).",
+		Description: "Randomly assigned 2 numbers 1-7 each turn; must use exactly that many tiles (or exchange or pass).",
 		// No AppliesToExchanges/other fields - this one's rolled and checked
 		// entirely in filterCandidatesByDrawback's own special case (same
 		// precedent as excludeTopNCandidates), not through evaluateDrawback,
@@ -350,13 +350,13 @@ var drawbacks = []DrawbackDef{
 	// picked at random from the rack each turn (drawbackExtras.Highlighted),
 	// and the move - a play or an exchange - must use Need of them.
 	{ID: 100, Name: "Peer Pressure", NameSource: "friend",
-		Description: "Each turn 4 random tiles on your rack are highlighted. You must play or exchange at least 3 of them.",
+		Description: "Each turn 4 random tiles on your rack are highlighted. You must play at least 3 of them - or exchange or pass.",
 		Rule:        DrawbackRule{Type: "useHighlightedTiles", Highlight: 4, Need: 3, AppliesToExchanges: true}},
 	{ID: 101, Name: "Peer Pressure (lite)", NameSource: "friend",
-		Description: "Each turn 3 random tiles on your rack are highlighted. You must play or exchange at least 2 of them.",
+		Description: "Each turn 3 random tiles on your rack are highlighted. You must play at least 2 of them - or exchange or pass.",
 		Rule:        DrawbackRule{Type: "useHighlightedTiles", Highlight: 3, Need: 2, AppliesToExchanges: true}},
 	{ID: 102, Name: "Peer Pressure (big crowd)", NameSource: "friend",
-		Description: "Each turn 5 random tiles on your rack are highlighted. You must play or exchange at least 3 of them.",
+		Description: "Each turn 5 random tiles on your rack are highlighted. You must play at least 3 of them - or exchange or pass.",
 		Rule:        DrawbackRule{Type: "useHighlightedTiles", Highlight: 5, Need: 3, AppliesToExchanges: true}},
 	// -- Batch 3: score changes.
 	{ID: 48, Name: "Can I Buy a Vowel", NameSource: "friend",
@@ -377,7 +377,7 @@ var drawbacks = []DrawbackDef{
 		// (rackSizeFor here for the Sandbox, the game server for Play).
 		Rule: DrawbackRule{Type: "shortHanded", Value: 6}},
 	{ID: 60, Name: "Restlessness", NameSource: "friend",
-		Description: "A tile can't stay on your rack for more than 2 turns. When its count hits 0 you must play or exchange it - and if you can't, pass.",
+		Description: "A tile can't stay on your rack for more than 2 turns. When its count hits 0 you must play it - or exchange or pass.",
 		// Each tile's count comes from the turn history (restlessTimers):
 		// Value turns, then it has to go. Exchanges are judged too.
 		Rule: DrawbackRule{Type: "restlessTiles", Value: 2, AppliesToExchanges: true}},
@@ -2319,7 +2319,35 @@ func containsLetters(have, want string) bool {
 // of having to trust the filter blindly - see simulate.go's own call site.
 //
 // extras: things worked out once per turn by the caller - see drawbackExtras.
+//
+// Exchanging and passing are ALWAYS allowed, under every drawback, with no
+// conditions (2026-12-08): the rules below only ever see the word plays,
+// and every exchange is added back afterwards. (A pass is the empty move -
+// never a candidate, never filtered.) Both callers sort the result.
 func filterCandidatesByDrawback(candidates []scoredCandidate, rule DrawbackRule, preMoveRack string, bd *board.GameBoard, poolSizeBefore int, turns []SimTurn, currentPlayer int, extras drawbackExtras) ([]scoredCandidate, string) {
+	plays := make([]scoredCandidate, 0, len(candidates))
+	exchanges := make([]scoredCandidate, 0)
+	for _, c := range candidates {
+		if c.isExchange {
+			exchanges = append(exchanges, c)
+		} else {
+			plays = append(plays, c)
+		}
+	}
+	allowed, debug := filterPlaysByDrawback(plays, rule, preMoveRack, bd, poolSizeBefore, turns, currentPlayer, extras)
+	kept := make([]scoredCandidate, 0, len(allowed)+len(exchanges))
+	for _, c := range allowed {
+		if !c.isExchange {
+			kept = append(kept, c)
+		}
+	}
+	return append(kept, exchanges...), debug
+}
+
+// filterPlaysByDrawback is filterCandidatesByDrawback's rule-by-rule part,
+// handed word plays only. (Its exchange handling is left over from when
+// some rules held exchanges to the drawback too.)
+func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preMoveRack string, bd *board.GameBoard, poolSizeBefore int, turns []SimTurn, currentPlayer int, extras drawbackExtras) ([]scoredCandidate, string) {
 	opened := extras.Opened
 	// Climbing the Ranks: plays of exactly the rank's tile count; if there
 	// are none, one rank lower, and so on. Exchanges always stay in.
@@ -2659,8 +2687,12 @@ func filterCandidatesByDrawback(candidates []scoredCandidate, rule DrawbackRule,
 	}
 
 	if rule.Type == "randomTileCountQuota" {
+		// Two different numbers.
 		n1 := rand.Intn(7) + 1
-		n2 := rand.Intn(7) + 1
+		n2 := rand.Intn(6) + 1
+		if n2 >= n1 {
+			n2++
+		}
 		// A server game rolls its own numbers (and keeps them) - use those.
 		if len(extras.Quota) == 2 {
 			n1, n2 = extras.Quota[0], extras.Quota[1]
