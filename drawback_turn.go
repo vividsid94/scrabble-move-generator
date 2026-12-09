@@ -100,6 +100,10 @@ type DrawbackMovesResponse struct {
 	Devil *DrawbackMove `json:"devil,omitempty"`
 	// Restlessness: each rack tile's count.
 	Timers []RestlessTile `json:"timers,omitempty"`
+	// Climbing the Ranks: how many tiles this turn really calls for - the
+	// rank, or fewer when no play of that size fits (0: no play fits at
+	// all). Lets the panel show the drop instead of just the rank.
+	ClimbTiles int `json:"climbTiles,omitempty"`
 	ProposedAllowed bool           `json:"proposedAllowed"`
 	ProposedReason  string         `json:"proposedReason,omitempty"`
 	Debug           string         `json:"debug,omitempty"`
@@ -397,6 +401,9 @@ func judgeDrawbackTurn(req DrawbackMovesRequest) (*DrawbackMovesResponse, error)
 	}
 	for pos := range extras.Opened {
 		resp.Opened = append(resp.Opened, [2]int{pos.row, pos.col})
+	}
+	if rule.Type == "climbTileCount" {
+		resp.ClimbTiles = climbTilesThisTurn(all, req.Turns, req.Player, rule.MaxTiles)
 	}
 	for i := 0; i < len(allowed) && i < req.Limit; i++ {
 		resp.Moves = append(resp.Moves, toDrawbackMove(&allowed[i], bd, fullScores))

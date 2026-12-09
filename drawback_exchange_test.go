@@ -48,3 +48,27 @@ func TestQuotaRollsTwoDifferentNumbers(t *testing.T) {
 func fmtSscanf(s string, a, b *int) (int, error) {
 	return fmt.Sscanf(s, "Quota: needed %d or %d tiles this turn", a, b)
 }
+
+// Climbing the Ranks reports the drop: at rank 6 with no 6-tile play but a
+// 5-tile one (and a 2-tile one), this turn calls for 5 - not 6, not 2.
+func TestClimbTilesThisTurnDrops(t *testing.T) {
+	tiles := func(n int) []MoveTile {
+		out := make([]MoveTile, n)
+		for i := range out {
+			out[i] = MoveTile{IsNew: true}
+		}
+		return out
+	}
+	play := func(n int) scoredCandidate { return scoredCandidate{detailed: &DetailedMove{Tiles: tiles(n)}} }
+	turns := []SimTurn{{Player: 1, Type: "play", Tiles: tiles(5)}} // last play 5 tiles -> rank 6
+	candidates := []scoredCandidate{play(5), play(2), {isExchange: true, exchangeTiles: "ABCDEF"}}
+	if got := climbTilesThisTurn(candidates, turns, 1, 7); got != 5 {
+		t.Fatalf("climb tiles = %d, want 5", got)
+	}
+	if got := climbTilesThisTurn([]scoredCandidate{play(6), play(5)}, turns, 1, 7); got != 6 {
+		t.Fatalf("climb tiles with a 6-tile play = %d, want 6", got)
+	}
+	if got := climbTilesThisTurn(nil, turns, 1, 7); got != 0 {
+		t.Fatalf("climb tiles with no plays = %d, want 0", got)
+	}
+}

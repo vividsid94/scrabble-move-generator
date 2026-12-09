@@ -319,7 +319,7 @@ var drawbacks = []DrawbackDef{
 		Rule: DrawbackRule{Type: "noPlaysIfAnyScoresAtLeast", Value: 60}},
 	// -- Batch 2: counters and per-turn rolls.
 	{ID: 42, Name: "Climbing the Ranks", NameSource: "friend",
-		Description: "You must play 1 tile, then 2, then 3, and so on. If you can't play the right number, you drop a rank. Exchanging resets you to 1.",
+		Description: "You must play 1 tile, then 2, then 3, and so on. If no play of that size fits, the number drops until one does. Exchanging resets you to 1.",
 		// Judged across the whole list in filterCandidatesByDrawback; the
 		// rank comes from the history (climbRank). MaxTiles caps it.
 		Rule: DrawbackRule{Type: "climbTileCount", MaxTiles: 7}},
@@ -2204,6 +2204,25 @@ func climbRank(turns []SimTurn, player, maxTiles int) int {
 		rank = maxTiles
 	}
 	return rank
+}
+
+// climbTilesThisTurn is the tile count Climbing the Ranks really asks for
+// this turn: the rank, dropping one at a time until some word play of that
+// size exists (the same walk filterPlaysByDrawback's climbTileCount branch
+// does). 0 when no word play fits at any size.
+func climbTilesThisTurn(candidates []scoredCandidate, turns []SimTurn, player, maxTiles int) int {
+	sizes := map[int]bool{}
+	for i := range candidates {
+		if !candidates[i].isExchange {
+			sizes[newTileCount(&candidates[i])] = true
+		}
+	}
+	for need := climbRank(turns, player, maxTiles); need >= 1; need-- {
+		if sizes[need] {
+			return need
+		}
+	}
+	return 0
 }
 
 // topRow is the row a play starts on: the smallest row among its tiles.
