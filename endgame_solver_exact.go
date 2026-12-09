@@ -317,6 +317,39 @@ func newlyUsedLettersExact(detailed *DetailedMove) string {
 // best move), so once every row's own value is exact, it sorts to row 0 on
 // its own merits - this union just guarantees it's IN the table to begin
 // with.
+// lineFacts reads a move's best line (from evalEndgameCandidate, starting
+// with the move itself): how many turns the player on turn takes to go out
+// (0: they don't, within the line) and the tiles then left on the other
+// rack; or, when the other player goes out, after how many of their turns
+// and what the player on turn is left holding. Replays the line on a copy of the board, like the solve
+// handlers do, to know which letters each move used.
+func lineFacts(gd *kwg.KWG, bd *board.GameBoard, line []endgameLineEntry, onTurn int, currentRack, otherRack string) (outIn int, stuck string, theyOutIn int, left string) {
+	racks := map[int]string{onTurn: currentRack, 3 - onTurn: otherRack}
+	working := bd.Copy()
+	turns, theirTurns := 0, 0
+	for _, e := range line {
+		if e.player == onTurn {
+			turns++
+		} else {
+			theirTurns++
+		}
+		if e.move == nil {
+			continue
+		}
+		d := toDetailedMove(e.move, working, alph)
+		racks[e.player] = removeRackFromPool(racks[e.player], newlyUsedLettersExact(d))
+		working.PlayMove(e.move)
+		cross_set.UpdateCrossSetsForMove(working, e.move, gd, ld)
+		if racks[e.player] == "" {
+			if e.player == onTurn {
+				return turns, racks[3-onTurn], 0, ""
+			}
+			return 0, "", theirTurns, racks[onTurn]
+		}
+	}
+	return 0, "", 0, ""
+}
+
 func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, moverRack, opponentRack string, moverScore, opponentScore, onTurn, depthBudget int, chosenMove *macondomove.Move) []EndgameCandidateOption {
 	currentRack := moverRack
 	otherRack := opponentRack
@@ -336,17 +369,19 @@ func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, 
 	// trusts elsewhere in this codebase (its own "play word:" filter).
 	chosenMoveKey := chosenMove.String()
 
-	fullSearch := func(cand scoredCandidate) int {
-		_, fs1, fs2 := evalEndgameCandidate(
-			ctx, gd, bd, moverRack, opponentRack, moverScore, opponentScore, onTurn, depthBudget,
-			-endgameAlphaBetaInfinity, endgameAlphaBetaInfinity, cand,
-		)
-		return fs1 - fs2
-	}
-
+	// A full search also returns the move's own best line; keep it for the
+	// facts below (lineFacts).
 	type shownEntry struct {
 		cand   scoredCandidate
 		spread int
+		line   []endgameLineEntry
+	}
+	fullSearch := func(cand scoredCandidate) shownEntry {
+		line, fs1, fs2 := evalEndgameCandidate(
+			ctx, gd, bd, moverRack, opponentRack, moverScore, opponentScore, onTurn, depthBudget,
+			-endgameAlphaBetaInfinity, endgameAlphaBetaInfinity, cand,
+		)
+		return shownEntry{cand, fs1 - fs2, line}
 	}
 
 	// Seed: the top endgameExactValueCap candidates by the cheap static
@@ -360,7 +395,7 @@ func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, 
 	shown := make([]shownEntry, 0, seedCount)
 	haveChosen := false
 	for _, cand := range ranked[:seedCount] {
-		shown = append(shown, shownEntry{cand, fullSearch(cand)})
+		shown = append(shown, fullSearch(cand))
 		if cand.move.String() == chosenMoveKey {
 			haveChosen = true
 		}
@@ -368,7 +403,7 @@ func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, 
 	if !haveChosen {
 		for _, cand := range ranked[seedCount:] {
 			if cand.move.String() == chosenMoveKey {
-				shown = append(shown, shownEntry{cand, fullSearch(cand)})
+				shown = append(shown, fullSearch(cand))
 				haveChosen = true
 				break
 			}
@@ -411,7 +446,7 @@ func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, 
 		}
 		scanned++
 		if len(shown) == 0 {
-			shown = append(shown, shownEntry{cand, fullSearch(cand)})
+			shown = append(shown, fullSearch(cand))
 			continue
 		}
 
@@ -438,22 +473,27 @@ func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, 
 			continue // proven no better than the current cutoff - free skip, no full search paid for
 		}
 
-		exactSpread := fullSearch(cand)
-		beatsCutoff := exactSpread > cutoff
+		full := fullSearch(cand)
+		beatsCutoff := full.spread > cutoff
 		if !isMaximizing {
-			beatsCutoff = exactSpread < cutoff
+			beatsCutoff = full.spread < cutoff
 		}
 		if beatsCutoff {
-			shown[wi] = shownEntry{cand, exactSpread}
+			shown[wi] = full
 		}
 	}
 
 	result := make([]EndgameCandidateOption, 0, len(shown))
 	for _, s := range shown {
+		outIn, stuck, theyOutIn, left := lineFacts(gd, bd, s.line, onTurn, currentRack, otherRack)
 		result = append(result, EndgameCandidateOption{
-			Move:   *s.cand.detailed,
-			Leave:  s.cand.leave,
-			Spread: s.spread,
+			Move:      *s.cand.detailed,
+			Leave:     s.cand.leave,
+			Spread:    s.spread,
+			OutIn:     outIn,
+			Stuck:     stuck,
+			TheyOutIn: theyOutIn,
+			Left:      left,
 		})
 	}
 	sort.SliceStable(result, func(i, j int) bool {

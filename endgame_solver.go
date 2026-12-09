@@ -128,6 +128,17 @@ type EndgameCandidateOption struct {
 	Move   DetailedMove `json:"move"`
 	Leave  string       `json:"leave"`
 	Spread int          `json:"spread"`
+	// Facts about this move's own best line (exactCandidateTable only), for
+	// the puzzle coach's hints: OutIn is how many turns the player on turn
+	// takes to go out along it (this move counts as 1; 0 = they don't go
+	// out in the line), Stuck the tiles then left on the other rack.
+	OutIn int    `json:"outIn,omitempty"`
+	Stuck string `json:"stuck,omitempty"`
+	// TheyOutIn: when the other player goes out instead, after how many of
+	// their own turns (0 = nobody goes out in the line).
+	TheyOutIn int `json:"theyOutIn,omitempty"`
+	// Left: the tiles the player on turn is then left holding.
+	Left string `json:"left,omitempty"`
 }
 
 // The two line shapes streamed on /solve-endgame's response - see
