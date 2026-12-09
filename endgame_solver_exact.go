@@ -323,7 +323,14 @@ func newlyUsedLettersExact(detailed *DetailedMove) string {
 // rack; or, when the other player goes out, after how many of their turns
 // and what the player on turn is left holding. Replays the line on a copy of the board, like the solve
 // handlers do, to know which letters each move used.
-func lineFacts(gd *kwg.KWG, bd *board.GameBoard, line []endgameLineEntry, onTurn int, currentRack, otherRack string) (outIn int, stuck string, theyOutIn int, left string) {
+type lineFactSet struct {
+	outIn, theyOutIn int
+	stuck, left      string
+	reply            *DetailedMove
+	replyOut         bool
+}
+
+func lineFacts(gd *kwg.KWG, bd *board.GameBoard, line []endgameLineEntry, onTurn int, currentRack, otherRack string) (f lineFactSet) {
 	racks := map[int]string{onTurn: currentRack, 3 - onTurn: otherRack}
 	working := bd.Copy()
 	turns, theirTurns := 0, 0
@@ -340,14 +347,20 @@ func lineFacts(gd *kwg.KWG, bd *board.GameBoard, line []endgameLineEntry, onTurn
 		racks[e.player] = removeRackFromPool(racks[e.player], newlyUsedLettersExact(d))
 		working.PlayMove(e.move)
 		cross_set.UpdateCrossSetsForMove(working, e.move, gd, ld)
+		if e.player != onTurn && theirTurns == 1 {
+			f.reply = d
+			f.replyOut = racks[e.player] == ""
+		}
 		if racks[e.player] == "" {
 			if e.player == onTurn {
-				return turns, racks[3-onTurn], 0, ""
+				f.outIn, f.stuck = turns, racks[3-onTurn]
+			} else {
+				f.theyOutIn, f.left = theirTurns, racks[onTurn]
 			}
-			return 0, "", theirTurns, racks[onTurn]
+			return f
 		}
 	}
-	return 0, "", 0, ""
+	return f
 }
 
 func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, moverRack, opponentRack string, moverScore, opponentScore, onTurn, depthBudget int, chosenMove *macondomove.Move) []EndgameCandidateOption {
@@ -485,15 +498,17 @@ func exactCandidateTable(ctx context.Context, gd *kwg.KWG, bd *board.GameBoard, 
 
 	result := make([]EndgameCandidateOption, 0, len(shown))
 	for _, s := range shown {
-		outIn, stuck, theyOutIn, left := lineFacts(gd, bd, s.line, onTurn, currentRack, otherRack)
+		f := lineFacts(gd, bd, s.line, onTurn, currentRack, otherRack)
 		result = append(result, EndgameCandidateOption{
 			Move:      *s.cand.detailed,
 			Leave:     s.cand.leave,
 			Spread:    s.spread,
-			OutIn:     outIn,
-			Stuck:     stuck,
-			TheyOutIn: theyOutIn,
-			Left:      left,
+			OutIn:     f.outIn,
+			Stuck:     f.stuck,
+			TheyOutIn: f.theyOutIn,
+			Left:      f.left,
+			Reply:     f.reply,
+			ReplyOut:  f.replyOut,
 		})
 	}
 	sort.SliceStable(result, func(i, j int) bool {

@@ -139,6 +139,12 @@ type EndgameCandidateOption struct {
 	TheyOutIn int `json:"theyOutIn,omitempty"`
 	// Left: the tiles the player on turn is then left holding.
 	Left string `json:"left,omitempty"`
+	// The other player's reply in that line (their best answer to this
+	// move; nil for a pass), and whether it goes out. Lets the coach show
+	// what a block does: a move whose tiles cover another move's reply
+	// squares blocks it, and its own reply says what they play instead.
+	Reply    *DetailedMove `json:"reply,omitempty"`
+	ReplyOut bool          `json:"replyOut,omitempty"`
 }
 
 // The two line shapes streamed on /solve-endgame's response - see
