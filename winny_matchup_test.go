@@ -17,7 +17,9 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,9 +46,60 @@ type winnyResult struct {
 	solverTurns           int
 	thinking              time.Duration
 	winnyTurns            int
+	rules                 map[string]*ruleTally
+	gcg                   []string // the game as GCG lines (WINNY_GCG set)
+}
+
+// ruleTally: how often a sid1 rule chose the move, how often that wasn't
+// Wally's move, and the equity given up / opponent average saved.
+type ruleTally struct {
+	n, moved      int
+	behind, saved float64
+}
+
+func (r winnyResult) addRule(rule string, behind, saved float64) {
+	t := r.rules[rule]
+	if t == nil {
+		t = &ruleTally{}
+		r.rules[rule] = t
+	}
+	t.n++
+	if behind > 0.01 {
+		t.moved++
+	}
+	t.behind += behind
+	t.saved += saved
+}
+
+// winnyNote: the GCG note under one of Winny's moves - how she chose it
+// and, for defense turns, the moves she weighed in Wally's order.
+func winnyNote(t winnyTurn) []string {
+	how := t.how
+	if t.rule != "" {
+		how = t.rule
+	}
+	out := []string{fmt.Sprintf("Winny: %s", how)}
+	if len(t.candidates) == 0 {
+		return out
+	}
+	rows := append([]WinnyCandidate(nil), t.candidates...)
+	sort.Slice(rows, func(i, j int) bool { return rows[i].staticRank < rows[j].staticRank })
+	for _, c := range rows {
+		d := "exch " + c.choice.exch
+		if c.choice.kind == champPlay {
+			d = c.choice.m.ShortDescription()
+		}
+		mark := "  "
+		if c.choice == t.choice {
+			mark = "->"
+		}
+		out = append(out, fmt.Sprintf("%s #%d %s (%d)  equity %.1f  opp %.1f  bingo %.0f%%", mark, c.staticRank, d, c.choice.score, c.choice.total, c.AvgReply, c.BingoPct))
+	}
+	return out
 }
 
 func playWinnyGame(gd *kwg.KWG, cfg WinnyConfig, winnyFirst bool, rng *rand.Rand, logf func(string, ...any)) winnyResult {
+	wantGCG := os.Getenv("WINNY_GCG") != ""
 	bd := board.MakeBoard(board.CrosswordGameBoard)
 	cross_set.GenAllCrossSets(bd, gd, ld)
 	bd.UpdateAllAnchors()
@@ -73,18 +126,28 @@ func playWinnyGame(gd *kwg.KWG, cfg WinnyConfig, winnyFirst bool, rng *rand.Rand
 	if winnyFirst {
 		p = 0
 	}
-	var res winnyResult
+	res := winnyResult{rules: map[string]*ruleTally{}}
 
 	for turn := 0; turn < 200; turn++ {
 		var c champChoice
 		how := ""
+		rackBefore := racks[p]
+		var note []string
 		if p == 0 {
 			start := time.Now()
-			t := winnyPick(gd, bd, racks[0], []rune(string(bag)+racks[1]), scores[0], scores[1], len(bag), scoreless, cfg, rng)
+			turnCfg := cfg
+			turnCfg.FirstTurn = res.winnyTurns == 0
+			t := winnyPick(gd, bd, racks[0], []rune(string(bag)+racks[1]), scores[0], scores[1], len(bag), scoreless, turnCfg, rng)
 			res.thinking += time.Since(start)
 			res.winnyTurns++
 			c, how = t.choice, t.how
 			winnyLastCandidates = t.candidates
+			if t.rule != "" {
+				res.addRule(t.rule, t.behind, t.saved)
+			}
+			if wantGCG {
+				note = winnyNote(t)
+			}
 			switch how {
 			case "defense":
 				res.defenseTurns++
@@ -119,6 +182,20 @@ func playWinnyGame(gd *kwg.KWG, cfg WinnyConfig, winnyFirst bool, rng *rand.Rand
 				}
 			}
 		}
+		if wantGCG {
+			name := []string{"Winny", "Wally"}[p]
+			switch c.kind {
+			case champPlay:
+				res.gcg = append(res.gcg, fmt.Sprintf(">%s: %s %s +%d %d", name, rackBefore, c.m.ShortDescription(), c.score, scores[p]+c.score))
+			case champExchange:
+				res.gcg = append(res.gcg, fmt.Sprintf(">%s: %s -%s +0 %d", name, rackBefore, c.exch, scores[p]))
+			default:
+				res.gcg = append(res.gcg, fmt.Sprintf(">%s: %s - +0 %d", name, rackBefore, scores[p]))
+			}
+			for _, n := range note {
+				res.gcg = append(res.gcg, "#note "+n)
+			}
+		}
 		switch c.kind {
 		case champPlay:
 			bd.PlayMove(c.m)
@@ -137,6 +214,9 @@ func playWinnyGame(gd *kwg.KWG, cfg WinnyConfig, winnyFirst bool, rng *rand.Rand
 		}
 		if len(racks[p]) == 0 && len(bag) == 0 {
 			scores[p] += 2 * rackPointValue(racks[1-p])
+			if wantGCG {
+				res.gcg = append(res.gcg, fmt.Sprintf(">%s:  (%s) +%d %d", []string{"Winny", "Wally"}[p], racks[1-p], 2*rackPointValue(racks[1-p]), scores[p]))
+			}
 			break
 		}
 		if scoreless >= 6 {
@@ -148,6 +228,33 @@ func playWinnyGame(gd *kwg.KWG, cfg WinnyConfig, winnyFirst bool, rng *rand.Rand
 	}
 	res.winny, res.wally = scores[0], scores[1]
 	return res
+}
+
+// writeWinnyGCG saves one test game for the Viewer: <dir>/<nnn>-<W|L|D>-<winny>-<wally>.gcg.
+func writeWinnyGCG(t *testing.T, dir string, n int, winnyFirst bool, lexicon string, r winnyResult) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	first, second := "Winny", "Wally"
+	if !winnyFirst {
+		first, second = second, first
+	}
+	mark := "W"
+	if r.winny < r.wally {
+		mark = "L"
+	} else if r.winny == r.wally {
+		mark = "D"
+	}
+	lines := append([]string{
+		"#character-encoding UTF-8",
+		fmt.Sprintf("#player1 %s %s", first, first),
+		fmt.Sprintf("#player2 %s %s", second, second),
+		"#lexicon " + lexicon,
+	}, r.gcg...)
+	name := fmt.Sprintf("%s/%03d-%s-%d-%d.gcg", dir, n, mark, r.winny, r.wally)
+	if err := os.WriteFile(name, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWinnyMatchup(t *testing.T) {
@@ -163,6 +270,7 @@ func TestWinnyMatchup(t *testing.T) {
 	cfg.Sims = envInt("WINNY_SIMS", cfg.Sims)
 	cfg.Candidates = envInt("WINNY_CANDS", cfg.Candidates)
 	cfg.NoSolver = os.Getenv("WINNY_SOLVER") == "0"
+	cfg.Algo = os.Getenv("WINNY_ALGO")
 	seed := int64(envInt("WINNY_SEED", 0))
 	if seed == 0 {
 		seed = time.Now().UnixNano()
@@ -174,9 +282,21 @@ func TestWinnyMatchup(t *testing.T) {
 	t.Logf("Winny w=%.2f T=%.0f beta=%.2f sims=%d cands=%d solver=%v vs Wally, %d games, %s, seed %d",
 		cfg.Weight, cfg.MaxBehind, cfg.BingoWeight, cfg.Sims, cfg.Candidates, !cfg.NoSolver, games, lexName, seed)
 
+	// WINNY_PROGRESS: a file that gets one line after every game (the
+	// running score), for watching a long series live.
+	var progress *os.File
+	if p := os.Getenv("WINNY_PROGRESS"); p != "" {
+		if progress, err = os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		defer progress.Close()
+		fmt.Fprintf(progress, "\n=== %s  %s  algo=%q w=%.2f T=%.0f beta=%.2f sims=%d cands=%d solver=%v, %d games, seed %d\n",
+			time.Now().Format("15:04"), os.Getenv("WINNY_LABEL"), cfg.Algo, cfg.Weight, cfg.MaxBehind, cfg.BingoWeight, cfg.Sims, cfg.Candidates, !cfg.NoSolver, games, seed)
+	}
+
 	var mu sync.Mutex
-	var wins, draws, losses, spreadSum, spreadSq float64
-	var total winnyResult
+	var wins, draws, losses, spreadSum, spreadSq, winnyPoints, wallyPoints float64
+	total := winnyResult{rules: map[string]*ruleTally{}}
 	done := 0
 	start := time.Now()
 
@@ -195,6 +315,9 @@ func TestWinnyMatchup(t *testing.T) {
 					logf = t.Logf
 				}
 				r := playWinnyGame(gd, cfg, g%2 == 0, rng, logf)
+				if dir := os.Getenv("WINNY_GCG"); dir != "" {
+					writeWinnyGCG(t, dir, g+1, g%2 == 0, lexName, r)
+				}
 				spread := float64(r.winny - r.wally)
 				mu.Lock()
 				switch {
@@ -206,13 +329,36 @@ func TestWinnyMatchup(t *testing.T) {
 					draws++
 				}
 				spreadSum += spread
+				winnyPoints += float64(r.winny)
+				wallyPoints += float64(r.wally)
 				spreadSq += spread * spread
 				total.defenseTurns += r.defenseTurns
 				total.changed += r.changed
 				total.solverTurns += r.solverTurns
 				total.thinking += r.thinking
 				total.winnyTurns += r.winnyTurns
+				for k, v := range r.rules {
+					if total.rules[k] == nil {
+						total.rules[k] = &ruleTally{}
+					}
+					tt := total.rules[k]
+					tt.n += v.n
+					tt.moved += v.moved
+					tt.behind += v.behind
+					tt.saved += v.saved
+				}
 				done++
+				if progress != nil {
+					n := float64(done)
+					mark := "W"
+					if spread < 0 {
+						mark = "L"
+					} else if spread == 0 {
+						mark = "D"
+					}
+					fmt.Fprintf(progress, "%s  game %3d/%d  %s %3d-%3d   running %.0f-%.0f-%.0f  %.1f%%  avg %+.1f\n",
+						time.Now().Format("15:04"), done, games, mark, r.winny, r.wally, wins, losses, draws, 100*(wins+draws/2)/n, spreadSum/n)
+				}
 				if done%10 == 0 || done == games {
 					n := float64(done)
 					t.Logf("%4d games  Winny %.1f%%  avg spread %+.1f  (%.0fs)", done, 100*(wins+draws/2)/n, spreadSum/n, time.Since(start).Seconds())
@@ -221,7 +367,10 @@ func TestWinnyMatchup(t *testing.T) {
 			}
 		}()
 	}
-	for g := 0; g < games; g++ {
+	// WINNY_FIRST: start at this deal (1-based), so a run can continue an
+	// earlier one on the same seed (deals 51-200 after 1-50).
+	first := envInt("WINNY_FIRST", 1) - 1
+	for g := first; g < first+games; g++ {
 		jobs <- g
 	}
 	close(jobs)
@@ -236,4 +385,28 @@ func TestWinnyMatchup(t *testing.T) {
 	fmt.Printf("RESULT: avg spread %+.1f ± %.1f; %.2fs per Winny move; %d defense turns (%.0f%% not Wally's move), %d solver turns; %.0fs total\n",
 		mean, 1.96*sd/math.Sqrt(n), total.thinking.Seconds()/float64(max(total.winnyTurns, 1)), total.defenseTurns,
 		100*float64(total.changed)/float64(max(total.defenseTurns, 1)), total.solverTurns, time.Since(start).Seconds())
+	fmt.Printf("RESULT: avg score Winny %.1f, Wally %.1f\n", winnyPoints/n, wallyPoints/n)
+	// sid1: which rule chose her moves, and what it cost.
+	var breakdown []string
+	keys := make([]string, 0, len(total.rules))
+	for k := range total.rules {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return total.rules[keys[i]].n > total.rules[keys[j]].n })
+	for _, k := range keys {
+		r := total.rules[k]
+		line := fmt.Sprintf("%-34s %5d turns  %4.0f%% not Wally's move  avg %.1f equity given up, %.1f opp avg saved (per turn)", k, r.n, 100*float64(r.moved)/float64(r.n), r.behind/float64(r.n), r.saved/float64(r.n))
+		if r.moved > 0 {
+			line += fmt.Sprintf("; when it moved: %.1f given up, %.1f saved", r.behind/float64(r.moved), r.saved/float64(r.moved))
+		}
+		breakdown = append(breakdown, line)
+		fmt.Println("RULE: " + line)
+	}
+	if progress != nil {
+		for _, l := range breakdown {
+			fmt.Fprintln(progress, "  "+l)
+		}
+		fmt.Fprintf(progress, "DONE  Winny %.0f-%.0f-%.0f = %.1f%% (95%%: ±%.1f%%), avg spread %+.1f, avg score %.0f-%.0f\n",
+			wins, losses, draws, 100*winRate, 196*se, mean, winnyPoints/n, wallyPoints/n)
+	}
 }

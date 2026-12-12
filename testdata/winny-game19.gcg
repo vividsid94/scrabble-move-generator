@@ -1,0 +1,175 @@
+#character-encoding UTF-8
+#player1 Winny Winny
+#player2 Wally Wally
+#lexicon NWL23
+>Winny: EITCEOZ  8D COZIE +38 38
+#note Winny: Wally's move
+#note -> #1  8D COZIE (38)  equity 39.9  opp 39.4  bingo 24%
+#note    #2  8H COZIE (34)  equity 35.9  opp 41.0  bingo 24%
+#note    #3  8F COZIE (32)  equity 33.9  opp 42.0  bingo 24%
+#note    #4  8E COZIE (32)  equity 33.9  opp 41.1  bingo 24%
+#note    #5  8G COZIE (32)  equity 33.9  opp 42.1  bingo 24%
+#note    #6  8G ZOIC (30)  equity 28.4  opp 33.7  bingo 20%
+#note    #7  8F ZOIC (30)  equity 28.4  opp 36.0  bingo 19%
+#note    #8  8H ZOIC (30)  equity 28.4  opp 37.0  bingo 19%
+#note    #9  8E ZOIC (30)  equity 28.4  opp 40.4  bingo 18%
+#note    #10  8H ZEE (24)  equity 26.2  opp 33.2  bingo 16%
+>Wally: AAHBQUE  7G BAH +24 24
+>Winny: ETARETJ  6H TAJ +34 72
+#note Winny: Wally's move
+#note -> #1  6H TAJ (34)  equity 41.2  opp 30.5  bingo 13%
+#note    #2  J5 JET (21)  equity 32.8  opp 38.7  bingo 14%
+#note    #3  D3 TRAJE.T (32)  equity 32.3  opp 37.6  bingo 20%
+#note    #4  D4 REJE.T (30)  equity 30.4  opp 36.8  bingo 19%
+#note    #5  6I AJEE (32)  equity 29.5  opp 38.1  bingo 20%
+#note    #6  E5 JAT. (22)  equity 29.2  opp 33.9  bingo 14%
+#note    #7  J5 JETE (22)  equity 27.2  opp 39.9  bingo 18%
+#note    #8  J7 TAJ (19)  equity 26.2  opp 35.9  bingo 17%
+#note    #9  I6 T.REAT (27)  equity 26.1  opp 42.8  bingo 23%
+#note    #10  I6 T.REE (26)  equity 25.1  opp 40.2  bingo 21%
+>Wally: AEQUVON  D8 .OVEN +20 44
+>Winny: EERTBUR  F8 .EBU +21 93
+#note Winny: standout
+#note -> #1  F8 .EBU (21)  equity 26.0  opp 28.7  bingo 11%
+#note    #2 E11 RUBE (18)  equity 25.9  opp 41.5  bingo 18%
+#note    #3 C11 RUBE (16)  equity 23.9  opp 41.2  bingo 19%
+#note    #4 E11 TUBER (20)  equity 23.9  opp 45.8  bingo 18%
+#note    #5 C11 BURET (20)  equity 23.9  opp 42.2  bingo 16%
+#note    #6 E11 REBUT (20)  equity 23.9  opp 40.9  bingo 17%
+#note    #7 E11 RUB (16)  equity 23.2  opp 32.7  bingo 16%
+#note    #8 C11 BUR (16)  equity 23.2  opp 37.3  bingo 17%
+#note    #9 C11 REBUT (18)  equity 21.9  opp 42.0  bingo 18%
+#note    #10 C11 TUBER (18)  equity 21.9  opp 43.8  bingo 17%
+>Wally: AQUI?KI 12A QUI. +23 67
+>Winny: ERRTOLS  I5 T..R +24 117
+#note Winny: Wally's move
+#note -> #1  I5 T..R (24)  equity 43.8  opp 32.4  bingo 9%
+#note    #2  G7 ..RO (14)  equity 38.8  opp 33.5  bingo 5%
+#note    #3  I5 R.. (6)  equity 36.6  opp 32.7  bingo 10%
+#note    #4 E12 TOR (17)  equity 36.1  opp 51.3  bingo 25%
+#note    #5  9D .R. (5)  equity 35.6  opp 32.1  bingo 9%
+#note    #6  I5 L.. (6)  equity 35.0  opp 32.8  bingo 10%
+#note    #7  9C L.R. (7)  equity 33.3  opp 31.3  bingo 8%
+#note    #8  H6 ...L (4)  equity 33.0  opp 32.8  bingo 11%
+#note    #9  9H LOR (8)  equity 33.0  opp 36.4  bingo 16%
+#note    #10  I3 TOR..S (27)  equity 32.9  opp 43.0  bingo 19%
+>Wally: ?AIKLIH A12 .I +11 78
+>Winny: ELORSDT  9F .D +13 130
+#note Winny: Wally's move
+#note -> #1  9F .D (13)  equity 43.6  opp 27.0  bingo 7%
+#note    #2 12A ....T (14)  equity 42.5  opp 28.9  bingo 12%
+#note    #3 12A ....TS (31)  equity 41.4  opp 26.9  bingo 8%
+#note    #4 C11 D.OL (13)  equity 38.0  opp 30.9  bingo 11%
+#note    #5 B11 L.DO (13)  equity 38.0  opp 25.2  bingo 8%
+#note    #6  9D .D. (7)  equity 37.6  opp 26.9  bingo 8%
+#note    #7  9F .T (9)  equity 37.5  opp 26.5  bingo 6%
+#note    #8 E12 TO (16)  equity 37.1  opp 36.8  bingo 19%
+#note    #9 E12 TOD (18)  equity 37.1  opp 36.0  bingo 14%
+#note    #10 C12 .D (6)  equity 36.6  opp 25.3  bingo 8%
+>Wally: ?AHIKLE C11 H.KE +27 105
+>Winny: ELORSTT 15C SETTLOR +86 216
+#note Winny: bingos only, standout pair
+#note -> #1 15C SETTLOR (86)  equity 86.0  opp 32.3  bingo 18%
+#note    #2 15C SLOTTER (86)  equity 86.0  opp 33.0  bingo 19%
+#note    #3 12F SLOTTER (82)  equity 82.0  opp 46.1  bingo 23%
+#note    #4 12F SETTLOR (82)  equity 82.0  opp 45.7  bingo 23%
+#note    #5  9I SLOTTER (68)  equity 68.0  opp 56.4  bingo 30%
+#note    #6  9I SETTLOR (68)  equity 68.0  opp 56.7  bingo 32%
+>Wally: ?AILIEI 10F .IALI +16 121
+>Winny: ADLEUIO E13 OU. +3 219
+#note Winny: ahead: trade
+#note    #1 14I AUDILE (20)  equity 17.5  opp 42.9  bingo 20%
+#note    #2 11H EIDOLA (21)  equity 15.9  opp 40.8  bingo 23%
+#note    #3 11I ADIEU (17)  equity 15.3  opp 38.1  bingo 22%
+#note    #4 14I EIDOLA (20)  equity 14.9  opp 46.3  bingo 13%
+#note    #5 F13 OU. (5)  equity 12.6  opp 33.8  bingo 18%
+#note    #6 14I AUDIO (10)  equity 12.2  opp 42.7  bingo 15%
+#note    #7 I13 OU. (4)  equity 11.6  opp 37.3  bingo 21%
+#note    #8  9J AUDIO (9)  equity 11.2  opp 46.0  bingo 28%
+#note    #9 14H LOUIE (11)  equity 11.1  opp 43.6  bingo 16%
+#note -> #10 E13 OU. (3)  equity 10.6  opp 33.6  bingo 16%
+>Wally: ?EIEPRN 14H PEERINg +76 197
+>Winny: ADEILRV M12 VI. +12 231
+#note Winny: ratio
+#note    #1  H4 VI... (14)  equity 30.6  opp 34.0  bingo 12%
+#note    #2  M9 VERDI. (28)  equity 29.0  opp 29.5  bingo 3%
+#note -> #3 M12 VI. (12)  equity 28.6  opp 28.0  bingo 1%
+#note    #4  L8 VIRELA. (28)  equity 28.4  opp 30.4  bingo 6%
+#note    #5 14B D. (6)  equity 27.5  opp 33.5  bingo 12%
+#note    #6 15L DEIL (29)  equity 27.2  opp 29.8  bingo 7%
+#note    #7 L12 AV.D (20)  equity 26.9  opp 33.1  bingo 16%
+#note    #8 L14 .D (5)  equity 26.5  opp 32.0  bingo 10%
+#note    #9  9C D. (5)  equity 26.5  opp 34.6  bingo 13%
+#note    #10 L12 VA.L (16)  equity 25.8  opp 27.1  bingo 4%
+>Wally: OPONINS 15L NOON +26 223
+>Winny: ADELRSA 13L A. +5 236
+#note Winny: ratio
+#note    #1 14C .A. (5)  equity 38.1  opp 25.4  bingo 1%
+#note    #2 H13 A.. (5)  equity 38.1  opp 26.1  bingo 1%
+#note -> #3 13L A. (5)  equity 38.1  opp 25.2  bingo 0%
+#note    #4 12K LA. (12)  equity 37.8  opp 29.4  bingo 7%
+#note    #5 14B A. (4)  equity 37.1  opp 24.9  bingo 1%
+#note    #6 B10 AS.RA (31)  equity 36.5  opp 35.0  bingo 8%
+#note    #7 13G DA (10)  equity 35.7  opp 25.3  bingo 1%
+#note    #8 12K LA.A (14)  equity 35.2  opp 30.9  bingo 5%
+#note    #9 J13 A. (2)  equity 35.1  opp 25.2  bingo 1%
+#note    #10 K13 A. (2)  equity 35.1  opp 26.8  bingo 0%
+>Wally: IPSYWNM 11H WISPY +35 258
+>Winny: ADELRST 12A ....TS +35 271
+#note Winny: Wally's move
+#note -> #1 12A ....TS (35)  equity 51.6  opp 24.1  bingo 3%
+#note    #2 12A ....T (18)  equity 51.1  opp 24.8  bingo 3%
+#note    #3 B12 .RD (21)  equity 45.1  opp 23.8  bingo 3%
+#note    #4 B11 T.RD (29)  equity 44.2  opp 23.8  bingo 3%
+#note    #5 H10 ..L (7)  equity 41.3  opp 22.2  bingo 3%
+#note    #6 12G LAD (16)  equity 41.0  opp 21.6  bingo 3%
+#note    #7 14B D. (6)  equity 40.8  opp 23.9  bingo 3%
+#note    #8 12H AD (15)  equity 39.8  opp 21.7  bingo 3%
+#note    #9  9C D. (5)  equity 39.8  opp 27.0  bingo 6%
+#note    #10 12F SALT (31)  equity 39.3  opp 21.5  bingo 3%
+>Wally: MNRF?UX 10L MUX +35 293
+>Winny: ADELRGW  E5 AGL.W +26 297
+#note Winny: Wally's move
+#note -> #1  E5 AGL.W (26)  equity 34.3  opp 25.2  bingo 0%
+#note    #2  E4 REGL.W (28)  equity 28.1  opp 30.1  bingo 7%
+#note    #3  9B GL.W.. (17)  equity 27.9  opp 25.9  bingo 5%
+#note    #4  9C D.W.. (17)  equity 27.0  opp 23.5  bingo 0%
+#note    #5  E6 GL.W (16)  equity 26.9  opp 33.9  bingo 8%
+#note    #6  9C L.W.. (15)  equity 25.3  opp 32.0  bingo 14%
+#note    #7  E7 D.W (15)  equity 25.0  opp 23.5  bingo 0%
+#note    #8  E7 L.W (14)  equity 24.3  opp 24.7  bingo 0%
+#note    #9  E6 GR.W (16)  equity 24.1  opp 23.7  bingo 0%
+#note    #10  9D .W.. (13)  equity 24.0  opp 23.6  bingo 0%
+>Wally: ?FNROYG  6B FOG.Y +29 322
+>Winny: DERETAD  9C D.... +12 309
+#note Winny: Wally's move
+#note -> #1  9C D.... (12)  equity 31.8  opp 22.6  bingo 2%
+#note    #2 12H ED (15)  equity 31.7  opp 24.6  bingo 6%
+#note    #3  7B ED (15)  equity 31.7  opp 24.0  bingo 1%
+#note    #4  9N ED (12)  equity 28.7  opp 48.5  bingo 17%
+#note    #5  L8 DE.. (12)  equity 28.7  opp 35.3  bingo 25%
+#note    #6 12H AD (15)  equity 28.2  opp 24.6  bingo 6%
+#note    #7  7B AD (15)  equity 28.2  opp 25.1  bingo 1%
+#note    #8  N8 DE. (11)  equity 27.7  opp 57.3  bingo 37%
+#note    #9  5B ED (11)  equity 27.7  opp 25.1  bingo 1%
+#note    #10  7A TED (16)  equity 26.9  opp 23.3  bingo 1%
+>Wally: ?NREDAM  9M MAN +24 346
+>Winny: ADEERTR  8L TARE +36 345
+#note Winny: standout
+#note    #1  8L DARE (42)  equity 49.9  opp 34.9  bingo 25%
+#note    #2  8L DERE (42)  equity 47.2  opp 34.9  bingo 25%
+#note -> #3  8L TARE (36)  equity 44.3  opp 30.3  bingo 18%
+#note    #4  8L RATE (36)  equity 44.3  opp 33.4  bingo 23%
+#note    #5  8L DATE (42)  equity 44.0  opp 34.8  bingo 25%
+#note    #6  8K ARETE (39)  equity 41.9  opp 33.7  bingo 23%
+#note    #7  8L RARE (36)  equity 40.6  opp 33.6  bingo 23%
+#note    #8  8M ARE (30)  equity 40.4  opp 40.0  bingo 30%
+#note    #9  8M ERA (30)  equity 40.4  opp 36.9  bingo 30%
+#note    #10  8L RETE (36)  equity 40.2  opp 33.5  bingo 23%
+>Wally: ?DEROLS  L1 DROLlES. +70 416
+>Winny: DERACAN  2J CA.ER +26 371
+#note Winny: solver
+>Wally: GIEEF  7B EF +23 439
+>Winny: ADN  A7 DAN +19 390
+#note Winny: solver
+>Winny:  (EGI) +8 398

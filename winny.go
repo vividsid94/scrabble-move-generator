@@ -38,9 +38,23 @@ type WinnyConfig struct {
 	Weight      float64 // how much defense counts against equity (w)
 	BingoWeight float64 // extra points per 1% opponent bingo chance (beta)
 	NoSolver    bool    // tuning only: rank empty-bag turns like Wally
+	// Explore: the "You (as Winny)" Film Room mode - Sid picks the move, so
+	// return the candidate table untilted and in Wally's order, unpicked.
+	Explore bool
+	// Algo: "" (the formula above), or "sid1"/"sid2" (Sid's rules, winny_sid.go).
+	Algo string
+	// FirstTurn: this is her first move of the game (tuning: sid5).
+	FirstTurn bool
 }
 
-var winnyDefault = WinnyConfig{Sims: 1000, Candidates: 10, MaxBehind: 12, Weight: 1.2, BingoWeight: 0.3}
+// winnyExplore: the wider table Sid picks from (his limits are part of what
+// we're learning, so show more than Winny considers).
+var winnyExplore = WinnyConfig{Sims: 1000, Candidates: 10, MaxBehind: 25, Weight: 1, Explore: true}
+
+// Weight 0.6 (2026-12-12): W0.6 went 121-78-1 (60.8%) vs Wally over 200
+// games, the best of the formulas tried, and about 1s a move - as strong as
+// the sid rule sets (sid10 59.8%) at a third of the time.
+var winnyDefault = WinnyConfig{Sims: 1000, Candidates: 10, MaxBehind: 12, Weight: 0.6, BingoWeight: 0.3}
 
 // winnyTilt: slightly less defensive when behind, and Wally's pick when
 // far behind late on.
@@ -70,11 +84,19 @@ type winnyTurn struct {
 	choice     champChoice
 	candidates []WinnyCandidate // sorted by Value, best first; empty for solver/static turns
 	how        string           // "defense" | "static" | "solver"
+	// Tuning (sid1): which rule chose the move, the equity it gave up
+	// against Wally's best, and the opponent average it saved against that
+	// move (both 0 when it is Wally's move).
+	rule          string
+	behind, saved float64
 }
 
 // winnyPick chooses Winny's move. unseen is the bag plus the opponent's
 // rack (with the bag empty it is exactly the opponent's rack).
 func winnyPick(gd *kwg.KWG, bd *board.GameBoard, rack string, unseen []rune, myScore, oppScore, bagLen, scoreless int, cfg WinnyConfig, rng *rand.Rand) winnyTurn {
+	if strings.HasPrefix(cfg.Algo, "sid") {
+		return winnyPickSid1(gd, bd, rack, unseen, myScore, oppScore, bagLen, scoreless, cfg, rng)
+	}
 	if bagLen == 0 {
 		if !cfg.NoSolver {
 			return winnyEndgame(gd, bd, rack, string(unseen), myScore, oppScore, scoreless)
@@ -88,6 +110,9 @@ func winnyPick(gd *kwg.KWG, bd *board.GameBoard, rack string, unseen []rune, myS
 		return winnyTurn{choice: champChoice{kind: champPass, leave: sortLeaveString(rack)}, how: "static"}
 	}
 	weight, maxBehind := winnyTilt(cfg, myScore-oppScore, bagLen)
+	if cfg.Explore {
+		weight, maxBehind = cfg.Weight, cfg.MaxBehind
+	}
 	if weight == 0 {
 		return winnyTurn{choice: cands[0], how: "static"}
 	}
@@ -102,14 +127,24 @@ func winnyPick(gd *kwg.KWG, bd *board.GameBoard, rack string, unseen []rune, myS
 		return winnyTurn{choice: pool[0], how: "static"}
 	}
 
-	stats := winnyDefense(gd, bd, pool, unseen, bagLen, cfg.Sims, rng)
+	var stats []WinnyCandidate
+	if cfg.Explore && cfg.Sims == 0 {
+		// The list alone, shown while the sims run.
+		for _, c := range pool {
+			stats = append(stats, WinnyCandidate{choice: c})
+		}
+	} else {
+		stats = winnyDefense(gd, bd, pool, unseen, bagLen, cfg.Sims, rng)
+	}
 	for i := range stats {
 		s := &stats[i]
 		s.staticRank = i + 1
 		s.Defense = s.AvgReply + cfg.BingoWeight*s.BingoPct
 		s.Value = s.choice.total - weight*s.Defense
 	}
-	sort.SliceStable(stats, func(i, j int) bool { return stats[i].Value > stats[j].Value })
+	if !cfg.Explore {
+		sort.SliceStable(stats, func(i, j int) bool { return stats[i].Value > stats[j].Value })
+	}
 	return winnyTurn{choice: stats[0].choice, candidates: stats, how: "defense"}
 }
 
@@ -255,6 +290,15 @@ type WinnyMoveRequest struct {
 	OpponentScore int    `json:"opponentScore"`
 	ScorelessRun  int    `json:"scorelessRun"`
 	Lexicon       string `json:"lexicon,omitempty"`
+	// Explore: return the wider candidate table in Wally's order for a
+	// person to pick from (the move returned is then just Wally's).
+	Explore bool `json:"explore,omitempty"`
+	// ListOnly (with Explore): just the candidate list, no sims - quick, so
+	// the page can show it while the sims run.
+	ListOnly bool `json:"listOnly,omitempty"`
+	// Sims (with Explore): opponent racks per move this call (default 1000,
+	// at most 1000) - the Film Room asks in batches to show the numbers live.
+	Sims int `json:"sims,omitempty"`
 }
 
 type WinnyMoveCandidate struct {
@@ -265,6 +309,8 @@ type WinnyMoveCandidate struct {
 	Value      float64 `json:"value"`
 	Sims       int     `json:"sims"`
 	StaticRank int     `json:"staticRank"`
+	Equity     float64 `json:"equity"` // score + leave value (Wally's ranking)
+	Leave      string  `json:"leave"`
 }
 
 type WinnyMoveResponse struct {
@@ -350,7 +396,16 @@ func winnyMoveHandler(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	bagLen := max(unseenLen-7, 0)
-	turn := winnyPick(gd, bd, req.Rack, []rune(req.Unseen), req.MyScore, req.OpponentScore, bagLen, req.ScorelessRun, winnyDefault, rand.New(rand.NewSource(time.Now().UnixNano())))
+	cfg := winnyDefault
+	if req.Explore {
+		cfg = winnyExplore
+		if req.ListOnly {
+			cfg.Sims = 0
+		} else if req.Sims > 0 {
+			cfg.Sims = min(req.Sims, 1000)
+		}
+	}
+	turn := winnyPick(gd, bd, req.Rack, []rune(req.Unseen), req.MyScore, req.OpponentScore, bagLen, req.ScorelessRun, cfg, rand.New(rand.NewSource(time.Now().UnixNano())))
 
 	resp := WinnyMoveResponse{How: turn.how, Candidates: []WinnyMoveCandidate{}, Lexicon: lexiconName}
 	switch turn.choice.kind {
@@ -367,6 +422,7 @@ func winnyMoveHandler(w http.ResponseWriter, r *http.Request) {
 		resp.Candidates = append(resp.Candidates, WinnyMoveCandidate{
 			Move: champChoiceToMove(c.choice, bd), AvgReply: c.AvgReply, BingoPct: c.BingoPct,
 			Defense: c.Defense, Value: c.Value, Sims: c.Sims, StaticRank: c.staticRank,
+			Equity: c.choice.total, Leave: c.choice.leave,
 		})
 	}
 	resp.ElapsedMs = time.Since(start).Milliseconds()
