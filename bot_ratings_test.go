@@ -27,21 +27,41 @@ type staticBot struct {
 	id, name string
 	rank     int
 	allStar  bool
+	persona  string // a persona.go personaRegistry id (Diana): its rules pick
 }
 
-var wallyBot = staticBot{"wally", "Wally", 1, false}
+var wallyBot = staticBot{"wally", "Wally", 1, false, ""}
 
 var staticBots = []staticBot{
-	{"beginner", "Rookie", 15, false},
-	{"intermediate", "Pro", 5, false},
-	{"allstar", "All-Star", 3, true},
+	{"beginner", "Rookie", 15, false, ""},
+	{"intermediate", "Pro", 5, false, ""},
+	{"allstar", "All-Star", 3, true, ""},
+	{"diana", "Diana", 0, false, "diana"},
 }
 
-func staticBotPick(cands []champChoice, b staticBot, rng *rand.Rand) champChoice {
+func staticBotPick(cands []champChoice, b staticBot, rng *rand.Rand, myScore, oppScore int) champChoice {
 	if len(cands) == 0 {
 		return champChoice{kind: champPass}
 	}
 	at := func(rank int) champChoice { return cands[min(rank, len(cands))-1] }
+	if b.persona != "" {
+		// Same rules as persona.go decidePersonaMove, with this test's rng.
+		rule := personaRegistry[b.persona].ruleFor(myScore, oppScore)
+		if rule.neverMissBingo {
+			for _, c := range cands {
+				if c.kind == champPlay && c.m.TilesPlayed() == 7 {
+					return c
+				}
+			}
+		}
+		rank := rule.rankMin
+		if len(rule.ranks) > 0 {
+			rank = rule.ranks[rng.Intn(len(rule.ranks))]
+		} else if rule.rankMax > rule.rankMin {
+			rank = rule.rankMin + rng.Intn(rule.rankMax-rule.rankMin+1)
+		}
+		return at(max(rank, 1))
+	}
 	if !b.allStar {
 		return at(b.rank)
 	}
@@ -86,9 +106,9 @@ func playStaticBotGame(gd *kwg.KWG, b, opp staticBot, botFirst bool, rng *rand.R
 		cands := champCandidates(gd, bd, racks[p], len(bag))
 		var c champChoice
 		if p == 0 {
-			c = staticBotPick(cands, b, rng)
+			c = staticBotPick(cands, b, rng, scores[p], scores[1-p])
 		} else {
-			c = staticBotPick(cands, opp, rng)
+			c = staticBotPick(cands, opp, rng, scores[p], scores[1-p])
 		}
 		switch c.kind {
 		case champPlay:
