@@ -92,6 +92,23 @@ func TestEngineMatchesBots(t *testing.T) {
 						}
 					}
 				}
+				// The Film Room's table (explore): list only, then with sims.
+				for _, sims := range []int{0, 200} {
+					cfg := winnyExplore
+					cfg.Sims = sims
+					liveX := winnyPick(gd, bd, racks[0], pos.Unseen, scores[0], scores[1], len(bag), scoreless, cfg, rand.New(rand.NewSource(turnSeed)))
+					engX := Analyse(pos, exploreStyle(sims), rand.New(rand.NewSource(turnSeed))).EquityOrder()
+					if choiceKey(liveX.choice) != choiceKey(engX.Best()) || liveX.how != engX.How {
+						bad = true
+					}
+					if liveX.how == "defense" {
+						for i, s := range liveX.candidates {
+							if choiceKey(s.choice) != choiceKey(engX.Moves[i].choice) || math.Abs(s.Value-engX.Moves[i].Total) > 1e-9 {
+								bad = true
+							}
+						}
+					}
+				}
 				if bad {
 					mismatches++
 					t.Errorf("game %d turn %d Winny: live %s (%s) vs engine %s (%s)", g+1, turn, choiceKey(live.choice), live.how, choiceKey(eng.Best()), eng.How)

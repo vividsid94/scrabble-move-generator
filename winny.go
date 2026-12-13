@@ -324,6 +324,8 @@ type WinnyMoveResponse struct {
 	Lexicon    string               `json:"lexicon,omitempty"`
 }
 
+func round2(x float64) float64 { return math.Round(x*100) / 100 }
+
 // One Winny turn at a time (each one already uses half the cores).
 var winnySlot = make(chan struct{}, 1)
 
@@ -396,34 +398,35 @@ func winnyMoveHandler(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	bagLen := max(unseenLen-7, 0)
-	cfg := winnyDefault
+	style := EngineStyles["winny"]
 	if req.Explore {
-		cfg = winnyExplore
+		sims := 1000
 		if req.ListOnly {
-			cfg.Sims = 0
+			sims = 0
 		} else if req.Sims > 0 {
-			cfg.Sims = min(req.Sims, 1000)
+			sims = min(req.Sims, 1000)
 		}
+		style = exploreStyle(sims)
 	}
-	turn := winnyPick(gd, bd, req.Rack, []rune(req.Unseen), req.MyScore, req.OpponentScore, bagLen, req.ScorelessRun, cfg, rand.New(rand.NewSource(time.Now().UnixNano())))
+	pos := EnginePosition{
+		Lexicon: gd, Board: bd, Rack: req.Rack, Unseen: []rune(req.Unseen),
+		MyScore: req.MyScore, OppScore: req.OpponentScore, BagLen: bagLen, ScorelessRun: req.ScorelessRun,
+	}
+	result := Analyse(pos, style, rand.New(rand.NewSource(time.Now().UnixNano())))
+	if req.Explore {
+		result = result.EquityOrder()
+	}
 
-	resp := WinnyMoveResponse{How: turn.how, Candidates: []WinnyMoveCandidate{}, Lexicon: lexiconName}
-	switch turn.choice.kind {
-	case champPlay:
-		m := champChoiceToMove(turn.choice, bd)
-		resp.Action, resp.Move = "play", &m
-	case champExchange:
-		m := champChoiceToMove(turn.choice, bd)
-		resp.Action, resp.Move = "exchange", &m
-	default:
-		resp.Action = "pass"
-	}
-	for _, c := range turn.candidates {
-		resp.Candidates = append(resp.Candidates, WinnyMoveCandidate{
-			Move: champChoiceToMove(c.choice, bd), AvgReply: c.AvgReply, BingoPct: c.BingoPct,
-			Defense: c.Defense, Value: c.Value, Sims: c.Sims, StaticRank: c.staticRank,
-			Equity: c.choice.total, Leave: c.choice.leave,
-		})
+	best := result.Moves[0]
+	resp := WinnyMoveResponse{How: result.How, Action: best.Action, Move: best.Move, Candidates: []WinnyMoveCandidate{}, Lexicon: lexiconName}
+	if result.How == "defense" {
+		for _, m := range result.Moves {
+			resp.Candidates = append(resp.Candidates, WinnyMoveCandidate{
+				Move: *m.Move, AvgReply: round2(m.Parts.AvgReply), BingoPct: round2(m.Parts.BingoPct),
+				Defense: round2(m.Parts.Defense), Value: round2(m.Total), Sims: m.Parts.Sims, StaticRank: m.EquityRank,
+				Equity: round2(m.Parts.Equity), Leave: m.Keep,
+			})
+		}
 	}
 	resp.ElapsedMs = time.Since(start).Milliseconds()
 	w.Header().Set("Content-Type", "application/json")

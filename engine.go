@@ -110,6 +110,21 @@ func (r EngineResult) withMoves(bd *board.GameBoard) EngineResult {
 	return r
 }
 
+// exploreStyle: the Film Room's "You (as Winny)" table (winnyExplore):
+// wider, never eased off, no bingo weight. sims 0 = the list alone.
+func exploreStyle(sims int) EngineStyle {
+	s := styleFromWinny("winny-explore", winnyExplore)
+	s.Tilt, s.Sims = false, sims
+	return s
+}
+
+// EquityOrder puts the moves back in Wally's order, for a person to pick
+// from; Best is then just Wally's move.
+func (r EngineResult) EquityOrder() EngineResult {
+	sort.SliceStable(r.Moves, func(i, j int) bool { return r.Moves[i].EquityRank < r.Moves[j].EquityRank })
+	return r
+}
+
 // Best is the move the style plays.
 func (r EngineResult) Best() champChoice { return r.Moves[0].choice }
 
