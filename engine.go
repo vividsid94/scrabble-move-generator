@@ -76,6 +76,9 @@ type MoveParts struct {
 
 type EngineMove struct {
 	choice     champChoice
+	Action     string    `json:"action"`         // "play" | "exchange" | "pass"
+	Move       *Move     `json:"move,omitempty"` // where the tiles go, as the site already reads it (none for a pass)
+	Keep       string    `json:"keep"`           // tiles left on the rack
 	Parts      MoveParts `json:"parts"`
 	Total      float64   `json:"total"`      // what the style ranks by: Equity - weight x Defense
 	EquityRank int       `json:"equityRank"` // 1 = the highest-equity move (Wally's)
@@ -87,6 +90,24 @@ type EngineResult struct {
 	DefenseWeight float64      `json:"defenseWeight"` // after the tilt
 	Style         string       `json:"style"`
 	Version       string       `json:"version"`
+}
+
+// withMoves fills in each move in the site's format. bd is the board
+// before the move.
+func (r EngineResult) withMoves(bd *board.GameBoard) EngineResult {
+	for i := range r.Moves {
+		m := &r.Moves[i]
+		m.Keep = m.choice.leave
+		switch m.choice.kind {
+		case champPlay, champExchange:
+			mv := champChoiceToMove(m.choice, bd)
+			m.Move = &mv
+			m.Action = map[int]string{champPlay: "play", champExchange: "exchange"}[m.choice.kind]
+		default:
+			m.Action = "pass"
+		}
+	}
+	return r
 }
 
 // Best is the move the style plays.
@@ -105,6 +126,10 @@ func engineOne(c champChoice, how string, style EngineStyle, weight float64) Eng
 
 // Analyse ranks the moves for one turn in one style.
 func Analyse(pos EnginePosition, style EngineStyle, rng *rand.Rand) EngineResult {
+	return analyse(pos, style, rng).withMoves(pos.Board)
+}
+
+func analyse(pos EnginePosition, style EngineStyle, rng *rand.Rand) EngineResult {
 	gd, bd := pos.Lexicon, pos.Board
 	if pos.BagLen == 0 {
 		if style.Solver {

@@ -9,9 +9,12 @@ package main
 //   ENGINE_GAMES=10 ENGINE_SEED=11 (defaults 4 and 11)
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/rand"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/domino14/macondo/board"
@@ -126,4 +129,65 @@ func TestEngineMatchesBots(t *testing.T) {
 		t.Logf("game %d done: %d-%d (Winny-Wally)", g+1, scores[0], scores[1])
 	}
 	t.Logf("%d turns checked (%d Winny defense turns, %d solver turns), %d mismatches", turns, defenseTurns, solverTurns, mismatches)
+}
+
+// TestEngineShow prints one Analyse result: Wally plays both sides for
+// ENGINE_TURN turns (default 6) of deal ENGINE_SEED, then the engine
+// analyses the next turn in ENGINE_STYLE (default winny).
+//
+//   go test -run TestEngineShow -v
+func TestEngineShow(t *testing.T) {
+	if err := initService(); err != nil {
+		t.Fatal(err)
+	}
+	gd, _, err := resolveLexicon("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewSource(int64(envInt("ENGINE_SEED", 11))))
+	bd := board.MakeBoard(board.CrosswordGameBoard)
+	cross_set.GenAllCrossSets(bd, gd, ld)
+	bd.UpdateAllAnchors()
+	gen := movegen.NewGordonGenerator(gd, bd, ld)
+	bag := []rune(standardTilePool)
+	rng.Shuffle(len(bag), func(i, j int) { bag[i], bag[j] = bag[j], bag[i] })
+	draw := func(n int) string {
+		n = min(n, len(bag))
+		s := string(bag[len(bag)-n:])
+		bag = bag[:len(bag)-n]
+		return s
+	}
+	racks := [2]string{draw(7), draw(7)}
+	scores := [2]int{}
+	p := 0
+	for i := 0; i < envInt("ENGINE_TURN", 6); i++ {
+		c := champStaticBest(gen, racks[p], len(bag), 0)
+		if c.kind == champPlay {
+			bd.PlayMove(c.m)
+			cross_set.UpdateCrossSetsForMove(bd, c.m, gd, ld)
+			scores[p] += c.score
+			racks[p] = c.leave + draw(7-len([]rune(c.leave)))
+			t.Logf("  %d. %-7s %-18s +%d", i+1, map[int]string{0: "P1", 1: "P2"}[p], c.m.ShortDescription(), c.score)
+		}
+		p = 1 - p
+	}
+	name := os.Getenv("ENGINE_STYLE")
+	if name == "" {
+		name = "winny"
+	}
+	style := EngineStyles[name]
+	pos := EnginePosition{Lexicon: gd, Board: bd, Rack: racks[p], Unseen: []rune(string(bag) + racks[1-p]),
+		MyScore: scores[p], OppScore: scores[1-p], BagLen: len(bag)}
+	r := Analyse(pos, style, rand.New(rand.NewSource(1)))
+
+	t.Logf("\n%s", bd.ToDisplayText(alph))
+	t.Logf("To move: rack %s, score %d-%d, bag %d. Style %s (engine %s), how: %s, defense weight %.2f",
+		pos.Rack, pos.MyScore, pos.OppScore, pos.BagLen, r.Style, r.Version, r.How, r.DefenseWeight)
+	t.Logf("%-3s %-18s %5s %6s %6s %6s %6s %6s %6s %4s", "#", "move", "score", "leave", "equity", "reply", "bingo%", "defnse", "TOTAL", "eqRk")
+	for i, m := range r.Moves {
+		t.Logf("%-3d %-18s %5d %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %4d", i+1, strings.TrimPrefix(choiceKey(m.choice), "play "), m.Parts.Score, m.Parts.Leave,
+			m.Parts.Equity, m.Parts.AvgReply, m.Parts.BingoPct, m.Parts.Defense, m.Total, m.EquityRank)
+	}
+	j, _ := json.MarshalIndent(r.Moves[0], "", "  ")
+	t.Logf("The pick as JSON:\n%s", j)
 }
