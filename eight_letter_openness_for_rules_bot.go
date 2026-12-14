@@ -19,8 +19,9 @@ import "github.com/domino14/macondo/board"
 //
 // Each lane is worth the share of NWL23 8-letter words with the floater's
 // letter in the floater's position: a lane where an S is the 8th letter is
-// worth 10898/31736, one where a J is the 5th letter 33/31736. The board's
-// 8-letter openness is the sum. Only the dictionary matters, not the tiles
+// worth 10898/31736, one where a J is the 5th letter 33/31736. Each floater
+// counts once, by its best lane (2026-12-13; it used to count every lane
+// through it). The board's 8-letter openness is the sum over floaters. Only the dictionary matters, not the tiles
 // left in the bag. A word with the floater's letter in two open positions
 // counts twice, so a total slightly overstates the share; that doesn't
 // affect comparisons. An empty board has no 8-letter lanes.
@@ -57,6 +58,7 @@ func eightLetterLaneWords(bd *board.GameBoard, down bool) int {
 
 	words := 0
 	for line := 0; line < boardSize; line++ {
+		var best [boardSize]int // best lane through each floater on this line
 		for start := 0; start < boardSize; start++ {
 			if start > 0 {
 				r, c := at(line, start-1)
@@ -97,8 +99,16 @@ func eightLetterLaneWords(bd *board.GameBoard, down bool) int {
 			}
 			r, c := at(line, floaterAt)
 			if letter := letterIndex(bd, r, c); letter >= 0 {
-				words += nwl23EightLetterCounts[letter][floaterAt-start]
+				w := nwl23EightLetterCounts[letter][floaterAt-start]
+				if opennessEveryWindow {
+					words += w
+				} else {
+					best[floaterAt] = max(best[floaterAt], w)
+				}
 			}
+		}
+		for _, w := range best {
+			words += w
 		}
 	}
 	return words

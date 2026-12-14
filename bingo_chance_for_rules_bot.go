@@ -1,27 +1,32 @@
 package main
 
 // Opponent bingo chance for 90s Wally, the rules bot: a fixed table, measured
-// once (2026-10-20) from about 118,000 turns of Wally-vs-Wally games. Each
-// point is a board openness (7-letter + 8-letter openness after a move) and
-// how often the opponent played a bingo on the very next turn, smoothed so it
-// never goes down as openness rises. Looked up at play time; no simulation.
+// from Wally-vs-Wally games. Each point is a board openness (7-letter +
+// 8-letter openness after a move) and how often the opponent played a bingo
+// on the very next turn, kept from going down as openness rises. Looked up at
+// play time; no simulation.
+//
+// Re-measured 2026-12-13 when openness changed to count each hook spot and
+// floater once (its best lane): 589,039 turns from 30,000 games
+// (TestNinetiesBingoCurve); openness exactly 0, then 15 equal-count groups.
+// (The first curve, 2026-10-20, was on the old counting: about 118,000 turns.)
 var opponentBingoCurve = [][2]float64{
-	{0, 0.0634},
-	{0.048, 0.0684},
-	{0.15, 0.1111},
-	{0.25, 0.1395},
-	{0.4, 0.153},
-	{0.574, 0.1747},
-	{0.726, 0.1776},
-	{0.898, 0.2008},
-	{1.121, 0.2074},
-	{1.371, 0.2257},
-	{1.622, 0.2365},
-	{1.871, 0.2425},
-	{2.232, 0.2481},
-	{2.737, 0.261},
-	{3.443, 0.2649},
-	{4.738, 0.2715},
+	{0, 0.0685},
+	{0.069, 0.0855},
+	{0.186, 0.1361},
+	{0.292, 0.1656},
+	{0.39, 0.1824},
+	{0.482, 0.1926},
+	{0.571, 0.202},
+	{0.661, 0.2109},
+	{0.754, 0.2191},
+	{0.851, 0.2288},
+	{0.956, 0.2324},
+	{1.072, 0.2375},
+	{1.207, 0.2441},
+	{1.386, 0.2474},
+	{1.665, 0.2515},
+	{2.274, 0.2538},
 }
 
 // netBingoCost: what an opponent bingo costs in points - their average
