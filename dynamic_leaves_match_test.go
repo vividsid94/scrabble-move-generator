@@ -34,9 +34,42 @@ type dynLeaveTable struct {
 	Scale  float64
 	Min    float64 // only leaves worth at least this (static) are dynamic
 	Blanks bool    // leaves with a blank are dynamic too
+	// Closed-board fishing rule (DYN_FISH_THR > 0, no table file): a kept
+	// leave of FishMinLen+ tiles worth more than 0, with no blank unless
+	// FishBlanks, is multiplied by FishFactor when the board BEFORE the move
+	// has openness below FishThr (judged once per turn, so no move can
+	// dodge it by opening the board).
+	FishThr, FishFactor float64
+	FishMinLen          int
+	FishBlanks          bool
+	// LeaveWeight (DYN_LEAVE_WEIGHT > 0): every leave value times this,
+	// whatever the board - equity = points + leave x LeaveWeight.
+	LeaveWeight float64
+}
+
+// judgeOpen: the openness a leave is valued at - the board before the move
+// for the fishing rule, the board after it for the tables.
+func (d *dynLeaveTable) judgeOpen(before, after float64) float64 {
+	if d.FishThr > 0 {
+		return before
+	}
+	return after
 }
 
 func loadDynLeaves(t *testing.T) *dynLeaveTable {
+	if v, err := strconv.ParseFloat(os.Getenv("DYN_LEAVE_WEIGHT"), 64); err == nil && v > 0 {
+		return &dynLeaveTable{LeaveWeight: v}
+	}
+	if v, err := strconv.ParseFloat(os.Getenv("DYN_FISH_THR"), 64); err == nil && v > 0 {
+		d := &dynLeaveTable{FishThr: v, FishFactor: 0.5, FishMinLen: 5, FishBlanks: os.Getenv("DYN_FISH_BLANKS") == "1"}
+		if f, err := strconv.ParseFloat(os.Getenv("DYN_FISH_FACTOR"), 64); err == nil {
+			d.FishFactor = f
+		}
+		if n := envInt("DYN_FISH_MINLEN", 5); n > 0 {
+			d.FishMinLen = n
+		}
+		return d
+	}
 	file := os.Getenv("DYN_TABLE")
 	if file == "" {
 		file = "dynamic_leaves.json"
@@ -63,6 +96,16 @@ func loadDynLeaves(t *testing.T) *dynLeaveTable {
 }
 
 func (d *dynLeaveTable) value(leave string, openness float64) float64 {
+	if d.LeaveWeight > 0 {
+		return getLeaveValue(leave) * d.LeaveWeight
+	}
+	if d.FishThr > 0 {
+		v := getLeaveValue(leave)
+		if v > 0 && openness < d.FishThr && len([]rune(leave)) >= d.FishMinLen && (d.FishBlanks || !strings.Contains(leave, "?")) {
+			return v * d.FishFactor
+		}
+		return v
+	}
 	v, ok := d.Values[leave]
 	if !ok { // 6-tile leaves (and the empty leave) stay static
 		return getLeaveValue(leave)
@@ -87,7 +130,10 @@ func dynWallyPick(gd *kwg.KWG, bd, scratch *board.GameBoard, dyn *dynLeaveTable,
 	if bagLen == 0 {
 		return cands[0] // endgame: static, as Wally
 	}
-	nowOpen := -1.0
+	nowOpen := 0.0
+	if dyn.LeaveWeight == 0 {
+		nowOpen = boardOpenness(bd)
+	}
 	best, bestTotal := 0, math.Inf(-1)
 	for i := range cands {
 		c := &cands[i]
@@ -95,18 +141,17 @@ func dynWallyPick(gd *kwg.KWG, bd, scratch *board.GameBoard, dyn *dynLeaveTable,
 			break
 		}
 		var open float64
-		if c.kind == champPlay {
+		if dyn.LeaveWeight > 0 {
+			// no board measure needed
+		} else if c.kind == champPlay {
 			scratch.CopyFrom(bd)
 			scratch.PlayMove(c.m)
 			cross_set.UpdateCrossSetsForMove(scratch, c.m, gd, ld)
 			open = boardOpenness(scratch)
 		} else {
-			if nowOpen < 0 {
-				nowOpen = boardOpenness(bd)
-			}
 			open = nowOpen
 		}
-		total := float64(c.score) + dyn.value(c.leave, open)
+		total := float64(c.score) + dyn.value(c.leave, dyn.judgeOpen(nowOpen, open))
 		if total > bestTotal {
 			best, bestTotal = i, total
 		}
@@ -195,7 +240,13 @@ func TestDynamicLeavesMatch(t *testing.T) {
 	}
 	dyn := loadDynLeaves(t)
 	games, seed := envInt("DYN_GAMES", 4000), int64(envInt("DYN_SEED", 1))
-	fmt.Printf("Dynamic-leaves Wally (%s, adjustments x%.1f, leaves >= %.0f, blanks %v) vs Wally, %d games (each deal played twice, each side going first once)\n\n", os.Getenv("DYN_TABLE"), dyn.Scale, dyn.Min, dyn.Blanks, games)
+	if dyn.LeaveWeight > 0 {
+		fmt.Printf("Wally with leaves x%.3f vs Wally, %d games\n\n", dyn.LeaveWeight, games)
+	} else if dyn.FishThr > 0 {
+		fmt.Printf("Closed-board fishing rule (board before the move < %.2f: keeps of %d+ tiles x%.2f, blanks %v) vs Wally, %d games\n\n", dyn.FishThr, dyn.FishMinLen, dyn.FishFactor, dyn.FishBlanks, games)
+	} else {
+		fmt.Printf("Dynamic-leaves Wally (%s, adjustments x%.1f, leaves >= %.0f, blanks %v) vs Wally, %d games (each deal played twice, each side going first once)\n\n", os.Getenv("DYN_TABLE"), dyn.Scale, dyn.Min, dyn.Blanks, games)
+	}
 	jobs := make(chan int)
 	var mu sync.Mutex
 	var wg sync.WaitGroup

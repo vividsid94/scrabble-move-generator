@@ -40,8 +40,8 @@ type switchTurn struct {
 	Score   [2]int     `json:"score"` // dynamic, Wally before the turn
 }
 
-func switchMoveOf(gd any, bd, scratch *board.GameBoard, dyn *dynLeaveTable, c champChoice, open float64) switchMove {
-	sm := switchMove{Score: c.score, Leave: c.leave, StaticLeave: getLeaveValue(c.leave), DynLeave: dyn.value(c.leave, open), Openness: math.Round(open*100) / 100}
+func switchMoveOf(gd any, bd, scratch *board.GameBoard, dyn *dynLeaveTable, c champChoice, open, before float64) switchMove {
+	sm := switchMove{Score: c.score, Leave: c.leave, StaticLeave: getLeaveValue(c.leave), DynLeave: dyn.value(c.leave, dyn.judgeOpen(before, open)), Openness: math.Round(open*100) / 100}
 	switch c.kind {
 	case champPlay:
 		sm.Desc = c.m.ShortDescription()
@@ -124,7 +124,7 @@ func TestDynamicLeavesSwitches(t *testing.T) {
 							open = boardOpenness(scratch)
 						}
 						opens[i] = open
-						if total := float64(cands[i].score) + dyn.value(cands[i].leave, open); total > bestTotal {
+						if total := float64(cands[i].score) + dyn.value(cands[i].leave, dyn.judgeOpen(nowOpen, open)); total > bestTotal {
 							best, bestTotal = i, total
 						}
 					}
@@ -137,8 +137,8 @@ func TestDynamicLeavesSwitches(t *testing.T) {
 						}
 						turns = append(turns, switchTurn{Game: g + 1, Turn: turn + 1, Rows: rows, Rack: sortLeaveString(racks[0]),
 							Unseen: len(bag) + 7, Before: math.Round(nowOpen*100) / 100,
-							Wally:   switchMoveOf(gd, bd, scratch, dyn, cands[0], opens[0]),
-							Dynamic: switchMoveOf(gd, bd, scratch, dyn, cands[best], opens[best]), Score: scores})
+							Wally:   switchMoveOf(gd, bd, scratch, dyn, cands[0], opens[0], nowOpen),
+							Dynamic: switchMoveOf(gd, bd, scratch, dyn, cands[best], opens[best], nowOpen), Score: scores})
 					}
 				}
 			} else {

@@ -16,12 +16,18 @@ package main
 // given up each), 2 won 51.2% (27%, 2.6 each; about 50.8% over 6,000), bingo
 // defense alone 50.5%. Default 1 - the cheaper version, as good or better.
 // Being confirmed on a fresh 8,000 games.
+//
+// OFF by default since 2026-12-14. Sid found the hotspot load badly wrong:
+// it never checks that a real word fits a shape (dead squares and spots like
+// ??????EW count as dangerous) and counts one square once per overlapping
+// shape. A word-checked rebuild was tried and scrapped, and the rule's match
+// gain was within noise. Kept for tests: HotspotDefenseConfig.On turns it on.
 
 // HotspotDefenseConfig: zero values mean the defaults, so a Sandbox request
 // can override one setting at a time for tests.
 type HotspotDefenseConfig struct {
-	// Off switches the rule off.
-	Off bool `json:"off,omitempty"`
+	// On switches the rule on (off by default).
+	On bool `json:"on,omitempty"`
 	// CostMultiplier scales the expected score. Default 1.
 	CostMultiplier float64 `json:"costMultiplier,omitempty"`
 }
@@ -30,7 +36,7 @@ const hotspotDefenseCostMultiplier = 1.0
 
 // hotspotDefenseActive: does the rule apply this turn?
 func hotspotDefenseActive(cfg HotspotDefenseConfig, bagSize int) bool {
-	return !cfg.Off && bagSize > 0
+	return cfg.On && bagSize > 0
 }
 
 // hotspotDefenseCost: the points charged against a move that leaves the board
