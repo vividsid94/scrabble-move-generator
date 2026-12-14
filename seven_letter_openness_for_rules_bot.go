@@ -29,11 +29,8 @@ import (
 //
 // Each lane is worth the share of NWL23 7-letter words that have, in the
 // anchor's spot, any letter the anchor's cross-check allows: a lane where
-// the anchor is the 7th letter and only takes S is worth 8346/25473. Each
-// anchor counts once, by its best lane (2026-12-13): a roomy hook spot used
-// to count once per lane through it - up to 7 overlapping lanes for one
-// spot, so one good hook like KIN? could read as a wide-open board. The
-// board's 7-letter openness is the sum over anchors. Only the dictionary
+// the anchor is the 7th letter and only takes S is worth 8346/25473. The
+// board's 7-letter openness is the sum over every lane. Only the dictionary
 // matters, not the tiles left in the bag.
 
 // sevenLetterOpenness is the board's 7-letter openness in both
@@ -100,7 +97,6 @@ func sevenLetterLaneWords(bd *board.GameBoard, down bool) int {
 			if cs == 0 {
 				continue
 			}
-			best := 0
 			for start := anchor - 6; start <= anchor; start++ {
 				end := start + 6
 				if start < 0 || end >= boardSize {
@@ -124,15 +120,9 @@ func sevenLetterLaneWords(bd *board.GameBoard, down bool) int {
 					}
 				}
 				if free {
-					w := anchorWords(cs, anchor-start)
-					if opennessEveryWindow {
-						words += w
-					} else {
-						best = max(best, w)
-					}
+					words += anchorWords(cs, anchor-start)
 				}
 			}
-			words += best
 		}
 	}
 	return words

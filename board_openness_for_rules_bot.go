@@ -36,11 +36,6 @@ func letterIndex(bd *board.GameBoard, row, col int) int {
 	return int(letter[0] - 'A')
 }
 
-// opennessEveryWindow brings back the old counting (before 2026-12-13),
-// where every lane through a hook spot or floater added its words, instead
-// of only the spot's best lane. For comparison tests only.
-var opennessEveryWindow = false
-
 // boardOpenness is 7-letter + 8-letter openness. bd's cross-sets must be up
 // to date.
 func boardOpenness(bd *board.GameBoard) float64 {

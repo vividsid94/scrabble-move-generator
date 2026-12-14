@@ -17,6 +17,11 @@ package main
 //     open and a bingo is what lets the opponent come back.
 //   - On whenever ahead (LeadBy 1). Ahead by 30+ and 60+ did no better;
 //     closing while behind didn't help either.
+//   - Bingo chance reads the unseen tiles as well as the board (2026-12-14,
+//     opponentBingoChanceWithUnseen): a much better predictor of bingos
+//     (random-rack boards r 0.88 vs 0.60), cheap (a few counts per turn).
+//     Partial match vs Wally: 52.8% (6,668 games) vs 52.4% board-only
+//     (6,377), within the noise.
 //   - Off once the bag is empty: the curve was measured with tiles left,
 //     and an empty-bag position is an endgame question.
 
@@ -31,6 +36,9 @@ type BingoDefenseConfig struct {
 	LeadBy int `json:"leadBy,omitempty"`
 	// BehindUpTo, if set, also applies it when behind by this much or less.
 	BehindUpTo int `json:"behindUpTo,omitempty"`
+	// BoardOnly reads the opponent bingo chance from the board alone (the
+	// curve), ignoring the unseen tiles - how it worked before 2026-12-14.
+	BoardOnly bool `json:"boardOnly,omitempty"`
 }
 
 const (
@@ -53,12 +61,20 @@ func bingoDefenseActive(cfg BingoDefenseConfig, lead, bagSize int) bool {
 
 // bingoDefenseCost: the points charged against a move that leaves the board
 // at this openness.
-func bingoDefenseCost(cfg BingoDefenseConfig, openness float64) float64 {
+func bingoDefenseCost(cfg BingoDefenseConfig, openness float64, unseen string) float64 {
 	multiplier := cfg.CostMultiplier
 	if multiplier <= 0 {
 		multiplier = bingoDefenseCostMultiplier
 	}
-	return opponentBingoChance(openness) * netBingoCost * multiplier
+	return bingoDefenseChance(cfg, openness, unseen) * netBingoCost * multiplier
+}
+
+// bingoDefenseChance: the opponent bingo chance the rule uses.
+func bingoDefenseChance(cfg BingoDefenseConfig, openness float64, unseen string) float64 {
+	if !cfg.BoardOnly {
+		return opponentBingoChanceWithUnseen(openness, unseen)
+	}
+	return opponentBingoChance(openness)
 }
 
 // BingoDefenseDetail: what bingo defense saw, for RulesBotSwitch.

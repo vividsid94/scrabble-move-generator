@@ -46,8 +46,9 @@ type RulesBotSwitch struct {
 
 // rulesBotPick returns the index in best-first `candidates` that 90s Wally
 // plays, plus a debug note and both moves when a rule moved it off index 0.
-// bagSize is the tiles left in the bag at the start of the turn.
-func rulesBotPick(cfg RulesBotConfig, candidates []scoredCandidate, bd *board.GameBoard, gd *kwg.KWG, myScore, opponentScore, bagSize int) (int, string, *RulesBotSwitch) {
+// bagSize is the tiles left in the bag at the start of the turn; unseen is
+// the tiles the player can't see (bag + opponent rack).
+func rulesBotPick(cfg RulesBotConfig, candidates []scoredCandidate, bd *board.GameBoard, gd *kwg.KWG, myScore, opponentScore, bagSize int, unseen string) (int, string, *RulesBotSwitch) {
 	if len(candidates) == 0 {
 		return -1, "", nil
 	}
@@ -73,7 +74,7 @@ func rulesBotPick(cfg RulesBotConfig, candidates []scoredCandidate, bd *board.Ga
 		if bingoOn {
 			o := boardOpenness(after)
 			openness = append(openness, o)
-			score -= bingoDefenseCost(cfg.BingoDefense, o)
+			score -= bingoDefenseCost(cfg.BingoDefense, o, unseen)
 		}
 		if hotspotOn {
 			l := hotspotLoad(after)
@@ -100,9 +101,9 @@ func rulesBotPick(cfg RulesBotConfig, candidates []scoredCandidate, bd *board.Ga
 		sw.BingoDefense = &BingoDefenseDetail{
 			OpennessBefore:    boardOpenness(bd),
 			WallyOpenness:     openness[0],
-			WallyBingoChance:  opponentBingoChance(openness[0]),
+			WallyBingoChance:  bingoDefenseChance(cfg.BingoDefense, openness[0], unseen),
 			ChosenOpenness:    openness[bestIdx],
-			ChosenBingoChance: opponentBingoChance(openness[bestIdx]),
+			ChosenBingoChance: bingoDefenseChance(cfg.BingoDefense, openness[bestIdx], unseen),
 		}
 		notes = append(notes, fmt.Sprintf("opponent bingo chance %.1f%% instead of %.1f%%",
 			100*sw.BingoDefense.ChosenBingoChance, 100*sw.BingoDefense.WallyBingoChance))

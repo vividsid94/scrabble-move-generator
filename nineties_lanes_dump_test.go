@@ -11,7 +11,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"strings"
 	"testing"
@@ -233,16 +232,10 @@ func TestNinetiesLaneDump(t *testing.T) {
 				db.Words8 += l.Words
 			}
 		}
-		// Every lane summed = the old counting; best lane per spot = 90s Wally now.
-		opennessEveryWindow = true
 		want7 := sevenLetterLaneWords(bd, false) + sevenLetterLaneWords(bd, true)
 		want8 := eightLetterLaneWords(bd, false) + eightLetterLaneWords(bd, true)
-		opennessEveryWindow = false
 		if db.Words7 != want7 || db.Words8 != want8 {
-			t.Fatalf("%s: dump %d/%d words, 90s Wally (every lane) %d/%d", name, db.Words7, db.Words8, want7, want8)
-		}
-		if once, now := opennessOncePerSpot(bd), boardOpenness(bd); math.Abs(once-now) > 1e-9 {
-			t.Fatalf("%s: best lane per spot %.4f, 90s Wally %.4f", name, once, now)
+			t.Fatalf("%s: dump %d/%d words, 90s Wally %d/%d", name, db.Words7, db.Words8, want7, want8)
 		}
 		db.Seven, db.Eight, db.Openness = sevenLetterOpenness(bd), eightLetterOpenness(bd), boardOpenness(bd)
 		n7, n8 := 0, 0
@@ -264,6 +257,8 @@ func TestNinetiesLaneDump(t *testing.T) {
 
 // opennessOncePerSpot: board openness with each hook spot (7s) and each
 // floater (8s) counted once, by its best window, instead of once per window.
+// Tried in 90s Wally 2026-12-13 and reverted: with 1000 random racks per
+// board it ranked boards worse (r 0.43-0.48 vs 0.54-0.60 for boardOpenness).
 func opennessOncePerSpot(bd *board.GameBoard) float64 {
 	best := map[string]int{}
 	var lanes []dumpLane
