@@ -24,6 +24,7 @@ var internalOnlyPaths = map[string]bool{
 	"/champ-moves":           true,
 	"/winny-move":            true,
 	"/defense-sim":           true,
+	"/game-top-moves":        true,
 }
 
 func requireInternalKey(next http.Handler) http.Handler {

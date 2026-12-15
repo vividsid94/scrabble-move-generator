@@ -372,6 +372,7 @@ func main() {
 	http.HandleFunc("/bot-turn", botTurnHandler)
 	http.HandleFunc("/puzzle-run", puzzleRunHandler)
 	http.HandleFunc("/endgame-run", endgameRunHandler)
+	http.HandleFunc("/game-top-moves", gameTopMovesHandler)
 	http.HandleFunc("/drawback-moves", drawbackMovesHandler)
 	http.HandleFunc("/drawback-loss", drawbackLossHandler)
 
