@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"strings"
@@ -58,7 +59,9 @@ type DrawbackRule struct {
 	// "long" play (We All Floater Down Here: 8).
 	MinLength int `json:"minLength,omitempty"`
 
-	// Row/Col (loseIfNoTileOnSquareByTurn): the square you must cover.
+	// Row/Col (loseIfNoTileOnSquareByTurn): the square you must cover - or,
+	// with Squares set, any one of those (Corner Rush: the 4 corner TWS).
+	Squares [][2]int `json:"squares,omitempty"`
 	Row int `json:"row,omitempty"`
 	Col int `json:"col,omitempty"`
 	// Rows (loseIfFewTilesInRows): rows that each need Value of your tiles.
@@ -83,6 +86,14 @@ type DrawbackRule struct {
 	Types []string `json:"types,omitempty"` // forbiddenSquareTypes: "DWS" | "DLS" | "TWS" | "TLS"
 
 	MaxValue int `json:"maxValue,omitempty"` // firstTileValueLimit
+
+	MaxScore int `json:"maxScore,omitempty"` // noPlaysIfAnyScoresAtLeast: the most a play may score once it bites
+
+	Bonus int `json:"bonus,omitempty"` // shortHanded: points for a play using the whole (smaller) rack
+
+	// SquareRule (budgetSquares): how the holder's bonus squares score -
+	// "weaker" or "half" (drawbacks_dec.go squareLetter / squareWord).
+	SquareRule string `json:"squareRule,omitempty"`
 
 	ValueWhenBagEmpty float64 `json:"valueWhenBagEmpty,omitempty"` // wordsFormedCount, score
 
@@ -167,8 +178,8 @@ var drawbacks = []DrawbackDef{
 		Description: "Can't play words longer than 5 letters.",
 		Rule:        DrawbackRule{Type: "wordLength", Comparator: "lte", Value: 5}},
 	{ID: 15, Name: "Modesty", NameSource: "claude",
-		Description: "Can't score more than 40 points on a turn.",
-		Rule:        DrawbackRule{Type: "score", Comparator: "lte", Value: 40}},
+		Description: "Can't score more than 50 points on a turn.",
+		Rule:        DrawbackRule{Type: "score", Comparator: "lte", Value: 50}},
 	{ID: 16, Name: "Negative Nancy", NameSource: "friend",
 		Description: "Must keep a leave with negative valuation every turn - unless you empty your rack.",
 		// AppliesToExchanges: true - confirmed for real against rack
@@ -187,8 +198,8 @@ var drawbacks = []DrawbackDef{
 		Description: "Can't score an even amount of points on a turn.",
 		Rule:        DrawbackRule{Type: "scoreParity", Parity: "odd"}},
 	{ID: 35, Name: "Kingly Sum", NameSource: "friend",
-		Description: "You can only play main words whose tiles add up to at least 7.",
-		Rule:        DrawbackRule{Type: "tileValueSum", Comparator: "gte", Value: 7}},
+		Description: "You can only play main words whose tiles add up to at least 8.",
+		Rule:        DrawbackRule{Type: "tileValueSum", Comparator: "gte", Value: 8}},
 	{ID: 37, Name: "Gone Fishing", NameSource: "friend",
 		Description: "Can only play 1, 2, or 7 tiles on a turn.",
 		Rule:        DrawbackRule{Type: "tileCount", In: []int{1, 2, 7}}},
@@ -207,7 +218,7 @@ var drawbacks = []DrawbackDef{
 		Description: "Can only play an E if you have 3 or more E's on your rack.",
 		Rule:        DrawbackRule{Type: "letterUseRequiresRackCount", Letter: "E", MinRackCount: 3}},
 	{ID: 6, Name: "Well Balanced", NameSource: "friend",
-		Description: "Can only score points if you have 3+ vowels on your rack.",
+		Description: "If you do not have at least 3 vowels on your rack, you must exchange or pass.",
 		Rule:        DrawbackRule{Type: "vowelGateForScoring", MinVowels: 3}},
 	{ID: 11, Name: "Double Trouble", NameSource: "friend",
 		Description: "Can't play a tile on a DWS or DLS square (the center star is fine).",
@@ -290,11 +301,11 @@ var drawbacks = []DrawbackDef{
 		// type name is from when they counted too).
 		Rule: DrawbackRule{Type: "maxTilesLeaveRack", MaxTiles: 40}},
 	{ID: 7, Name: "Shifting Sands", NameSource: "claude",
-		Description: "60 squares are off-limits, re-randomized every turn (never the center star).",
+		Description: "20% of unoccupied squares are marked off limits, randomized again each turn.",
 		// Rolled in filterCandidatesByDrawback's own special case - one
 		// shared roll per turn, like Quota. Value is how many squares (was
 		// half the board, far too harsh in playtesting).
-		Rule: DrawbackRule{Type: "randomBlockedSquares", Value: 60}},
+		Rule: DrawbackRule{Type: "randomBlockedSquares", Value: 0.2}},
 
 	// -- New drawbacks (his list, #41-#64), batch 1: plain rules. Exchanging
 	// and passing stay allowed for all of them.
@@ -314,14 +325,15 @@ var drawbacks = []DrawbackDef{
 		Description: "If you have more than one of the same tile, you can't play any of them. Exchanging is allowed.",
 		Rule:        DrawbackRule{Type: "noDuplicateRackTiles"}},
 	{ID: 58, Name: "Megalophobia", NameSource: "friend",
-		Description: "If you can score 60 or more, you must exchange or pass.",
+		Description: "If you have a play that scores 60 or more, you must score 10 or less.",
 		// Judged across the whole candidate list in filterCandidatesByDrawback.
-		Rule: DrawbackRule{Type: "noPlaysIfAnyScoresAtLeast", Value: 60}},
+		Rule: DrawbackRule{Type: "noPlaysIfAnyScoresAtLeast", Value: 60, MaxScore: 10}},
 	// -- Batch 2: counters and per-turn rolls.
 	{ID: 42, Name: "Climbing the Ranks", NameSource: "friend",
-		Description: "You must play 1 tile, then 2, then 3, and so on. If no play of that size fits, the number drops until one does. Exchanging resets you to 1.",
+		Description: "You can only play 1 more, 1 fewer, or the same amount of tiles as you played on your previous move. If you didn't score points on your last turn, you must use 6 or fewer tiles. If no plays fit the criteria, you must pass or exchange.",
 		// Judged across the whole list in filterCandidatesByDrawback; the
-		// rank comes from the history (climbRank). MaxTiles caps it.
+		// allowed counts come from the history (climbRange). MaxTiles caps
+		// them. Reworked 2026-12-18 (Kevin's email 3).
 		Rule: DrawbackRule{Type: "climbTileCount", MaxTiles: 7}},
 	{ID: 44, Name: "Drop-Zone", NameSource: "friend",
 		Description: "Each turn you're given a random quarter of the board (8x8). You must place a tile in it, or exchange or pass.",
@@ -346,18 +358,14 @@ var drawbacks = []DrawbackDef{
 		// The kind is rolled per turn (drawbackExtras.Flavor). The center
 		// star is always fine, so the opening move is possible.
 		Rule: DrawbackRule{Type: "randomBonusFlavor"}},
-	// Peer Pressure, three variants to playtest (his #59): Highlight tiles
-	// picked at random from the rack each turn (drawbackExtras.Highlighted),
-	// and the move - a play or an exchange - must use Need of them.
+	// Peer Pressure (his #59, shown as #72 on the site; id 100 kept for saved
+	// games): Highlight tiles picked at random from the rack each turn
+	// (drawbackExtras.Highlighted), and the move - a play or an exchange -
+	// must use Need of them. The lite (101) and big crowd (102) variants were
+	// dropped 2026-12-18; don't reuse those ids.
 	{ID: 100, Name: "Peer Pressure", NameSource: "friend",
 		Description: "Each turn 4 random tiles on your rack are highlighted. You must play at least 3 of them - or exchange or pass.",
 		Rule:        DrawbackRule{Type: "useHighlightedTiles", Highlight: 4, Need: 3, AppliesToExchanges: true}},
-	{ID: 101, Name: "Peer Pressure (lite)", NameSource: "friend",
-		Description: "Each turn 3 random tiles on your rack are highlighted. You must play at least 2 of them - or exchange or pass.",
-		Rule:        DrawbackRule{Type: "useHighlightedTiles", Highlight: 3, Need: 2, AppliesToExchanges: true}},
-	{ID: 102, Name: "Peer Pressure (big crowd)", NameSource: "friend",
-		Description: "Each turn 5 random tiles on your rack are highlighted. You must play at least 3 of them - or exchange or pass.",
-		Rule:        DrawbackRule{Type: "useHighlightedTiles", Highlight: 5, Need: 3, AppliesToExchanges: true}},
 	// -- Batch 3: score changes.
 	{ID: 48, Name: "Can I Buy a Vowel", NameSource: "friend",
 		Description: "Every vowel you play costs you 5 points. Blanks used as vowels count; Y doesn't.",
@@ -365,17 +373,17 @@ var drawbacks = []DrawbackDef{
 		// a play really earns, so judging and the bot's pick use it.
 		Rule: DrawbackRule{Type: "vowelPenalty", Value: 5}},
 	{ID: 57, Name: "Devil On Your Shoulder", NameSource: "friend",
-		Description: "Every turn a devil suggests a terrible move (your worst play). Every 4th turn you must play it - obeying sooner resets the count.",
+		Description: "Every turn a devil suggests a terrible move (your worst legal play). You must obey it every 4 turns. Obeying sooner adds 4 to the count.",
 		// The devil's move is the lowest-equity word play (devilMove). The
 		// caller works out whether this is a must-obey turn from the game
 		// so far (drawbackExtras.MustObeyDevil); Value is the cycle length.
 		Rule: DrawbackRule{Type: "obeyDevil", Value: 4}},
 	// -- Batch 4: rack changes.
 	{ID: 41, Name: "Short-handed", NameSource: "friend",
-		Description: "Your rack only holds 6 tiles.",
+		Description: "Your rack only holds 6 tiles. Using all 6 awards you a 15 point bonus.",
 		// Not a move rule: whoever deals and refills racks reads Value
 		// (rackSizeFor here for the Sandbox, the game server for Play).
-		Rule: DrawbackRule{Type: "shortHanded", Value: 6}},
+		Rule: DrawbackRule{Type: "shortHanded", Value: 6, Bonus: 15}},
 	{ID: 60, Name: "Restlessness", NameSource: "friend",
 		Description: "A tile can't stay on your rack for more than 2 turns. When its count hits 0 you must play it - or exchange or pass.",
 		// Each tile's count comes from the turn history (restlessTimers):
@@ -388,21 +396,59 @@ var drawbacks = []DrawbackDef{
 		Description: "Every tile you keep on your rack drops a step each turn (E→A→I→O→U, blank→S, Z→X→J→K→Q, S→R→N→T→L, H→M→D→C→Y→P→B→F→G→W→V). Exchanging a tile brings back its original letter.",
 		Rule: DrawbackRule{Type: "demotion"}},
 	{ID: 63, Name: "Unusual", NameSource: "friend",
-		Description: "Each vowel you draw has a 25% chance to become a U. Exchanging it brings back the original letter.",
-		Rule: DrawbackRule{Type: "unusualVowels", Value: 0.25}},
+		Description: "Each vowel you draw has a 1 in 3 chance to become a U. Exchanging it brings back the original letter.",
+		Rule: DrawbackRule{Type: "unusualVowels", Value: 1.0 / 3}},
 	// -- Batch 6: tiles worth less. Not move rules: the game server keeps
 	// each tile's value and sends them with every request (rackValues,
 	// boardValues), and every play is rescored with them (valuedScore).
 	// The Sandbox keeps the values itself (simValues).
 	{ID: 51, Name: "Regicide", NameSource: "friend",
-		Description: "At the start of each turn your highest-scoring tile becomes worth 0 for you - for good, wherever it goes.",
+		Description: "The highest scoring tile on your rack is worth 0 this turn. If there is a tie, one will be selected randomly. At the end of your turn, all of your tiles are reverted to their normal score.",
 		Rule: DrawbackRule{Type: "regicide"}},
 	{ID: 52, Name: "Decay", NameSource: "friend",
-		Description: "Every tile you keep on your rack loses 1 point each turn. Once played, it stays at that value for everyone. Exchanging it brings back its normal value.",
+		Description: "At the end of every turn, each tile left on your rack loses 1 point (can go negative) until played. Exchanging brings it back to its normal value.",
 		Rule: DrawbackRule{Type: "decay"}},
 	{ID: 64, Name: "Goose Egg", NameSource: "friend",
-		Description: "At the start of each turn 2 more random tiles on your rack become worth 0 for you, until you exchange them.",
+		Description: "At the start of your turn, 2 random tiles on your rack are set to score 0. At the end of your turn, all of your tiles are reverted to their normal score.",
 		Rule: DrawbackRule{Type: "gooseEgg", Value: 2}},
+
+	// -- Kevin's December batch (2026-12-18; helpers in drawbacks_dec.go) --
+	// Bing0 is shown as #0, the Budget Shortages as #101/#102 (the site's
+	// number field) - stored ids 105, 103, 104, since 0 reads as "none" and
+	// old saved games carry 101/102 (Peer Pressure lite / big crowd).
+	{ID: 105, Name: "Bing0", NameSource: "friend",
+		Description: "Bingos do not give the 50 point bonus.",
+		Rule: DrawbackRule{Type: "noBingoBonus"}},
+	{ID: 65, Name: "Ravenous", NameSource: "friend",
+		Description: "If you can play the word EAT, you must. Any play that forms the 3-letter word EAT counts, using a blank if needed. EATS, ATE, SEAT and the like don't count.",
+		Rule: DrawbackRule{Type: "formsWord", Letters: "EAT", Forcing: true}},
+	{ID: 66, Name: "Lack of Focus", NameSource: "friend",
+		Description: "You can only score more than 25 points on your odd-numbered turns.",
+		Rule: DrawbackRule{Type: "scoreCapOnEvenTurns", Value: 25}},
+	{ID: 67, Name: "Letter Of The Law", NameSource: "friend",
+		Description: "Every turn you are given a random letter A-Z. If you can make any word using that letter, including playing through tiles already on the board, you must. Blanks count.",
+		// Letter: rolled each turn (the caller's roll, or rollLawLetter).
+		Rule: DrawbackRule{Type: "usesLetter", Forcing: true}},
+	{ID: 68, Name: "Chromophobia", NameSource: "friend",
+		Description: "At the end of the game, lose 10 points for every bonus square still uncovered.",
+		Rule: DrawbackRule{Type: "uncoveredBonusPenalty", Value: 10}},
+	{ID: 69, Name: "Divine Gift", NameSource: "friend",
+		Description: "Your opponent's bonus squares are upgraded (double letter to triple, triple letter to 4x, double word to triple, triple word to 4x). They don't know, and their true score is hidden from them until the end of the game.",
+		// Changes the OPPONENT's scores (holdsGift / giftBonus), so it
+		// forbids nothing for the holder.
+		Rule: DrawbackRule{Type: "giftSquares"}},
+	{ID: 70, Name: "Blast Door", NameSource: "friend",
+		Description: "8 random squares are marked. For every one still uncovered at the end of the game, lose 50 points.",
+		Rule: DrawbackRule{Type: "uncoveredMarkedPenalty", Value: 50, N: 8}},
+	{ID: 71, Name: "Sandbag", NameSource: "friend",
+		Description: "The first 10 tiles you play score 0, counted from the start of each word. Your true score is hidden from your opponent until the end of the game.",
+		Rule: DrawbackRule{Type: "sandbag", Value: 10}},
+	{ID: 103, Name: "Budget Shortage", NameSource: "friend",
+		Description: "All bonus squares are one step weaker for you: doubles become plain squares, triples become doubles.",
+		Rule: DrawbackRule{Type: "budgetSquares", SquareRule: "weaker"}},
+	{ID: 104, Name: "Budget Shortage (redux)", NameSource: "friend",
+		Description: "All bonus squares are half as strong for you: doubles become x1.5 (rounded down), triples become doubles.",
+		Rule: DrawbackRule{Type: "budgetSquares", SquareRule: "half"}},
 	{ID: 61, Name: "Copy Cat", NameSource: "friend",
 		Description: "If your opponent plays a tile you have, you must use every copy of it on your rack, or exchange or pass. A blank counts as a blank, whatever letter it was.",
 		Rule:        DrawbackRule{Type: "useOpponentLetters"}},
@@ -431,13 +477,13 @@ var drawbacks = []DrawbackDef{
 		Description: "Fewer than 3 plays of 8 or more letters (bingo or not) by game end and you lose.",
 		Rule:        DrawbackRule{Type: "loseIfFewLongPlays", Value: 3, MinLength: 8}},
 	{ID: 20, Name: "Corner Rush", NameSource: "claude",
-		Description: "No tile of yours on A1 by turn 14 and you lose. If your opponent takes A1 first, you lose on the spot.",
-		Rule:        DrawbackRule{Type: "loseIfNoTileOnSquareByTurn", Row: 0, Col: 0, Value: 14}},
+		Description: "No tile of yours on one of the corner TWS squares by turn 14 and you lose. If your opponent takes it, it doesn't count.",
+		Rule:        DrawbackRule{Type: "loseIfNoTileOnSquareByTurn", Squares: [][2]int{{0, 0}, {0, 14}, {14, 0}, {14, 14}}, Value: 14}},
 	{ID: 19, Name: "Bookends", NameSource: "friend",
 		Description: "You must have at least 5 tiles in Row 1 and Row 15 by the end of the game or you lose.",
 		Rule:        DrawbackRule{Type: "loseIfFewTilesInRows", Rows: []int{0, 14}, Value: 5}},
 	{ID: 38, Name: "Minefield", NameSource: "friend",
-		Description: "A random 3x3 zone touching the board's edge is set at game start. Play a tile inside it and you lose - your opponent can play there safely.",
+		Description: "An invisible random 3x3 zone touching the board's edge is set at game start. Play a tile inside it and you lose - your opponent can play there safely.",
 		// The zone is rolled per game in simulateOneGame (rollClaustroZone).
 		// Only its holder loses for playing there (2026-11-14 - it used to
 		// catch anyone, and since the opponent can't see it, it worked as
@@ -505,12 +551,12 @@ func losesWith(rule DrawbackRule, c *scoredCandidate, poolSizeBefore int, turns 
 		turnNumber := len(turns) + 1
 		// Your last own turn at or before the deadline (turns alternate).
 		lastChance := float64(turnNumber) <= rule.Value && float64(turnNumber+2) > rule.Value
-		if !lastChance || holderCoveredSquare(turns, holder, rule.Row, rule.Col) {
+		if !lastChance || holderCoveredTarget(turns, holder, rule) {
 			return false, ""
 		}
 		if !c.isExchange {
 			for _, t := range c.detailed.Tiles {
-				if t.IsNew && t.Row == rule.Row && t.Col == rule.Col {
+				if t.IsNew && isTargetSquare(rule, t.Row, t.Col) {
 					return false, ""
 				}
 			}
@@ -565,17 +611,14 @@ func drawbackLossAfterTurn(rule DrawbackRule, turn SimTurn, poolSizeBefore int, 
 			return true, fmt.Sprintf("ahead %d-%d after turn %d", mine, theirs, len(turns))
 		}
 	case "loseIfNoTileOnSquareByTurn":
-		// The opponent taking the square ends it at once - the holder can
-		// never cover it after that.
-		if !byHolder && turn.Type == "play" {
-			for _, t := range turn.Tiles {
-				if t.IsNew && t.Row == rule.Row && t.Col == rule.Col {
-					return true, "the opponent took " + squareName(rule.Row, rule.Col)
-				}
-			}
+		// The opponent's tiles never count for the holder. Once they've
+		// taken every target square, the holder can't cover one any more -
+		// that ends it at once.
+		if !byHolder && turn.Type == "play" && !holderCoveredTarget(turns, holder, rule) && allTargetsTaken(turns, rule) {
+			return true, "the opponent took " + targetName(rule)
 		}
-		if float64(len(turns)) == rule.Value && !holderCoveredSquare(turns, holder, rule.Row, rule.Col) {
-			return true, fmt.Sprintf("no tile of yours on %s by turn %d", squareName(rule.Row, rule.Col), len(turns))
+		if float64(len(turns)) == rule.Value && !holderCoveredTarget(turns, holder, rule) {
+			return true, fmt.Sprintf("no tile of yours on %s by turn %d", targetName(rule), len(turns))
 		}
 	case "loseIfOpponentBingos":
 		if !byHolder && turn.Type == "play" && newTileCountOf(turn.Tiles) == 7 {
@@ -767,6 +810,63 @@ func nerfedScore(c *scoredCandidate, bd *board.GameBoard) int {
 		}
 	}
 	return c.detailed.Score - diff
+}
+
+// Corner Rush's target squares: rule.Squares, or the one Row/Col square.
+func targetSquares(rule DrawbackRule) [][2]int {
+	if len(rule.Squares) > 0 {
+		return rule.Squares
+	}
+	return [][2]int{{rule.Row, rule.Col}}
+}
+
+func isTargetSquare(rule DrawbackRule, row, col int) bool {
+	for _, sq := range targetSquares(rule) {
+		if sq[0] == row && sq[1] == col {
+			return true
+		}
+	}
+	return false
+}
+
+// holderCoveredTarget: did holder place a tile on any target square?
+func holderCoveredTarget(turns []SimTurn, holder int, rule DrawbackRule) bool {
+	for _, sq := range targetSquares(rule) {
+		if holderCoveredSquare(turns, holder, sq[0], sq[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// allTargetsTaken: is every target square covered (by anyone)?
+func allTargetsTaken(turns []SimTurn, rule DrawbackRule) bool {
+	taken := map[[2]int]bool{}
+	for _, t := range turns {
+		if t.Type != "play" {
+			continue
+		}
+		for _, tile := range t.Tiles {
+			if tile.IsNew {
+				taken[[2]int{tile.Row, tile.Col}] = true
+			}
+		}
+	}
+	for _, sq := range targetSquares(rule) {
+		if !taken[sq] {
+			return false
+		}
+	}
+	return true
+}
+
+// targetName: "A1", or "a corner" when there are several.
+func targetName(rule DrawbackRule) string {
+	sqs := targetSquares(rule)
+	if len(sqs) == 1 {
+		return squareName(sqs[0][0], sqs[0][1])
+	}
+	return "a corner"
 }
 
 // holderCoveredSquare: did holder place a tile on (row, col) in any play?
@@ -1279,6 +1379,8 @@ func startTurnZeroes(rule string, value float64, tiles []TileValue) []TileValue 
 	switch rule {
 	case "regicide":
 		if len(live) > 0 {
+			// Ties are broken at random (shuffle, then the first highest).
+			rand.Shuffle(len(live), func(i, j int) { live[i], live[j] = live[j], live[i] })
 			best := live[0]
 			for _, i := range live {
 				if out[i].Value > out[best].Value {
@@ -1330,12 +1432,18 @@ func (s *simValues) startTurn(player int, rack string, bot BotConfig) {
 	}
 }
 
-// afterTurn: the player's values follow their tiles - played ones keep
-// their value on the board (Decay's for both players), exchanged ones come
-// back normal, and Decay takes a point off every kept tile.
+// afterTurn: Regicide and Goose Egg go back to normal. Decay's values follow
+// its tiles - played ones go back to normal, exchanged ones too - and every
+// kept tile loses a point, below 0 too (Kevin, 2026-12-18).
 func (s *simValues) afterTurn(player int, bot BotConfig, rackBefore, used, drawn string, placed []MoveTile) {
 	rule, _ := valueRuleOf(bot)
 	if rule == "" {
+		return
+	}
+	// Regicide, Goose Egg (2026-12-18 rework): the zeroes last one turn -
+	// at the end of it every tile is back to normal, played ones included.
+	if rule == "regicide" || rule == "gooseEgg" {
+		s.rack[player] = nil
 		return
 	}
 	kept, taken := takeValued(rackValuesOf(rackBefore, s.rack[player]), used, placed != nil)
@@ -1345,14 +1453,8 @@ func (s *simValues) afterTurn(player int, bot BotConfig, rackBefore, used, drawn
 		}
 		for i, x := range taken {
 			if x.Letter == strings.ToUpper(t.Letter) {
-				if x.Value != normalTileValue(x.Letter) {
-					holders := []int{player}
-					if rule == "decay" {
-						holders = []int{1, 2}
-					}
-					for _, p := range holders {
-						s.board[p][rcPos{t.Row, t.Col}] = x.Value
-					}
+				if x.Value != normalTileValue(x.Letter) && rule != "decay" {
+					s.board[player][rcPos{t.Row, t.Col}] = x.Value
 				}
 				taken = append(taken[:i], taken[i+1:]...)
 				break
@@ -1361,9 +1463,7 @@ func (s *simValues) afterTurn(player int, bot BotConfig, rackBefore, used, drawn
 	}
 	if rule == "decay" {
 		for i := range kept {
-			if kept[i].Value > 0 {
-				kept[i].Value--
-			}
+			kept[i].Value--
 		}
 	}
 	s.rack[player] = valueOverrides(kept)
@@ -1803,8 +1903,10 @@ func evaluateDrawback(rule DrawbackRule, c *scoredCandidate, preMoveRack string,
 		if currentPlayer == 1 {
 			opponent = 2
 		}
-		last := lastWordPlayByPlayer(turns, opponent)
-		if last == nil {
+		// The opponent's last turn of any kind: a pass or an exchange counts
+		// as 0 tiles, so any word play beats it (Kevin, 2026-12-18).
+		last := lastTurnByPlayer(turns, opponent)
+		if last == nil || last.Type != "play" {
 			return true
 		}
 		lastCount := 0
@@ -1969,6 +2071,11 @@ func evaluateDrawback(rule DrawbackRule, c *scoredCandidate, preMoveRack string,
 			return true
 		}
 		return topRow(c.detailed.Tiles) < topRow(last.Tiles)
+
+	// Ravenous (EAT formed) and Letter Of The Law (the turn's letter in a
+	// word) - both forcing.
+	case "formsWord", "usesLetter":
+		return formsWordOrLetter(rule, c, bd)
 
 	// Triskaidekaphobia: plays only while the rack adds up to under Value.
 	case "rackValueBelow":
@@ -2184,45 +2291,21 @@ func ownTurnCount(turns []SimTurn, player int) int {
 	return n
 }
 
-// climbRank (Climbing the Ranks): how many tiles this turn calls for -
-// one more than the player's last play placed (capped), back to 1 after
-// an exchange, unchanged by a pass, 1 to begin with.
-func climbRank(turns []SimTurn, player, maxTiles int) int {
-	rank := 1
-	for _, t := range turns {
-		if t.Player != player {
-			continue
-		}
-		switch t.Type {
-		case "play":
-			rank = newTileCountOf(t.Tiles) + 1
-		case "exchange":
-			rank = 1
-		}
+// climbRange (Climbing the Ranks): the tile counts allowed this turn, from
+// the player's previous turn. A play that scored: its count, one fewer or
+// one more. A turn that didn't score (a pass, an exchange, a 0-point play):
+// 6 or fewer. No previous turn yet: anything. Capped at maxTiles.
+func climbRange(turns []SimTurn, player, maxTiles int) (lo, hi int) {
+	last := lastTurnByPlayer(turns, player)
+	switch {
+	case last == nil:
+		return 1, maxTiles
+	case last.Type == "play" && last.Score > 0:
+		n := newTileCountOf(last.Tiles)
+		return max(1, n-1), min(maxTiles, n+1)
+	default:
+		return 1, min(maxTiles, 6)
 	}
-	if rank > maxTiles {
-		rank = maxTiles
-	}
-	return rank
-}
-
-// climbTilesThisTurn is the tile count Climbing the Ranks really asks for
-// this turn: the rank, dropping one at a time until some word play of that
-// size exists (the same walk filterPlaysByDrawback's climbTileCount branch
-// does). 0 when no word play fits at any size.
-func climbTilesThisTurn(candidates []scoredCandidate, turns []SimTurn, player, maxTiles int) int {
-	sizes := map[int]bool{}
-	for i := range candidates {
-		if !candidates[i].isExchange {
-			sizes[newTileCount(&candidates[i])] = true
-		}
-	}
-	for need := climbRank(turns, player, maxTiles); need >= 1; need-- {
-		if sizes[need] {
-			return need
-		}
-	}
-	return 0
 }
 
 // topRow is the row a play starts on: the smallest row among its tiles.
@@ -2277,6 +2360,17 @@ func vowelsPlaced(tiles []MoveTile) int {
 
 // devilMove (Devil On Your Shoulder): the worst word play by equity - the
 // lowest total; the first of equals. nil when there's no word play.
+// botObeysDevil: on a bot's must-obey turn, the devil's move alone when
+// it's there (dropping the exchanges the filter keeps in).
+func botObeysDevil(allowed []scoredCandidate) []scoredCandidate {
+	for _, c := range allowed {
+		if !c.isExchange {
+			return []scoredCandidate{c}
+		}
+	}
+	return allowed
+}
+
 func devilMove(candidates []scoredCandidate) *scoredCandidate {
 	var worst *scoredCandidate
 	for i := range candidates {
@@ -2368,8 +2462,8 @@ func filterCandidatesByDrawback(candidates []scoredCandidate, rule DrawbackRule,
 // some rules held exchanges to the drawback too.)
 func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preMoveRack string, bd *board.GameBoard, poolSizeBefore int, turns []SimTurn, currentPlayer int, extras drawbackExtras) ([]scoredCandidate, string) {
 	opened := extras.Opened
-	// Climbing the Ranks: plays of exactly the rank's tile count; if there
-	// are none, one rank lower, and so on. Exchanges always stay in.
+	// Climbing the Ranks: plays within this turn's tile counts (climbRange).
+	// Exchanges always stay in.
 	if rule.Type == "climbTileCount" {
 		exchanges := make([]scoredCandidate, 0)
 		for _, c := range candidates {
@@ -2377,20 +2471,14 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 				exchanges = append(exchanges, c)
 			}
 		}
-		for need := climbRank(turns, currentPlayer, rule.MaxTiles); need >= 1; need-- {
-			kept := append([]scoredCandidate{}, exchanges...)
-			found := false
-			for i := range candidates {
-				if !candidates[i].isExchange && newTileCount(&candidates[i]) == need {
-					kept = append(kept, candidates[i])
-					found = true
-				}
-			}
-			if found {
-				return kept, fmt.Sprintf("Climbing the Ranks: %d tiles this turn", need)
+		lo, hi := climbRange(turns, currentPlayer, rule.MaxTiles)
+		kept := append([]scoredCandidate{}, exchanges...)
+		for i := range candidates {
+			if n := newTileCount(&candidates[i]); !candidates[i].isExchange && n >= lo && n <= hi {
+				kept = append(kept, candidates[i])
 			}
 		}
-		return exchanges, "Climbing the Ranks: no play fits"
+		return kept, fmt.Sprintf("Climbing the Ranks: %d-%d tiles this turn", lo, hi)
 	}
 
 	// Drop-Zone: a play must put a new tile in this turn's quarter.
@@ -2479,18 +2567,38 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 		return kept, "Peer Pressure: " + highlighted
 	}
 
-	// Megalophobia: if any play scores Value or more, no play is allowed -
-	// only exchanges (or a pass).
+	// Bing0, Sandbag, Budget Shortage: the holder's plays rescored.
+	if rescored, ok := rescoreForDecDrawbacks(candidates, rule, bd, turns, currentPlayer); ok {
+		return rescored, ""
+	}
+
+	// Lack of Focus: on the holder's even-numbered turns, plays score Value
+	// or less (exchanges stay in).
+	if rule.Type == "scoreCapOnEvenTurns" {
+		if !lackOfFocusBites(turns, currentPlayer) {
+			return candidates, ""
+		}
+		kept := make([]scoredCandidate, 0, len(candidates))
+		for _, c := range candidates {
+			if c.isExchange || float64(c.detailed.Score) <= rule.Value {
+				kept = append(kept, c)
+			}
+		}
+		return kept, fmt.Sprintf("Lack of Focus: %d or less this turn", int(rule.Value))
+	}
+
+	// Megalophobia: if any play scores Value or more, only plays scoring
+	// MaxScore or less are allowed (plus exchanges, or a pass).
 	if rule.Type == "noPlaysIfAnyScoresAtLeast" {
 		for i := range candidates {
 			if !candidates[i].isExchange && float64(candidates[i].detailed.Score) >= rule.Value {
-				exchanges := make([]scoredCandidate, 0)
+				small := make([]scoredCandidate, 0)
 				for _, c := range candidates {
-					if c.isExchange {
-						exchanges = append(exchanges, c)
+					if c.isExchange || c.detailed.Score <= rule.MaxScore {
+						small = append(small, c)
 					}
 				}
-				return exchanges, fmt.Sprintf("Megalophobia: a %d+ play exists", int(rule.Value))
+				return small, fmt.Sprintf("Megalophobia: a %d+ play exists", int(rule.Value))
 			}
 		}
 		return candidates, ""
@@ -2537,6 +2645,23 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 				c.detailed = &d
 				c.total -= penalty
 				c.baselineTotal -= penalty
+			}
+			rescored[i] = c
+		}
+		return rescored, ""
+	}
+
+	// Short-handed: a play using all Value (6) tiles of the smaller rack gets
+	// Bonus points (a 7-tile bingo can't happen with 6 tiles).
+	if rule.Type == "shortHanded" && rule.Bonus > 0 {
+		rescored := make([]scoredCandidate, len(candidates))
+		for i, c := range candidates {
+			if !c.isExchange && newTileCount(&c) == int(rule.Value) {
+				d := *c.detailed
+				d.Score += rule.Bonus
+				c.detailed = &d
+				c.total += float64(rule.Bonus)
+				c.baselineTotal += float64(rule.Bonus)
 			}
 			rescored[i] = c
 		}
@@ -2661,20 +2786,26 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 		return exchanges, ""
 	}
 
-	// Shifting Sands: this turn, a random share (rule.Value) of the squares
-	// other than the center star are off-limits - a word play can't put a
-	// new tile on one. Rolled once here so every candidate faces the same
-	// squares; exchanges aren't affected.
+	// Shifting Sands: this turn, a share (rule.Value, 0.2) of the empty
+	// squares are off-limits - never the center star - so a word play can't
+	// put a new tile on one. Rolled once here so every candidate faces the
+	// same squares; exchanges aren't affected. Same roll as whiffers-api's
+	// ensureRolls.
 	if rule.Type == "randomBlockedSquares" {
 		const center = 7*15 + 7
 		others := make([]int, 0, 224)
+		empty := 0
 		for i := 0; i < 225; i++ {
+			if bd.GetLetter(i/15, i%15) != 0 {
+				continue
+			}
+			empty++
 			if i != center {
 				others = append(others, i)
 			}
 		}
 		rand.Shuffle(len(others), func(i, j int) { others[i], others[j] = others[j], others[i] })
-		blockedCount := min(int(rule.Value), len(others))
+		blockedCount := min(int(math.Round(rule.Value*float64(empty))), len(others))
 		blocked := make(map[int]bool, blockedCount)
 		for _, sq := range others[:blockedCount] {
 			blocked[sq] = true

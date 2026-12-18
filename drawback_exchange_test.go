@@ -49,9 +49,10 @@ func fmtSscanf(s string, a, b *int) (int, error) {
 	return fmt.Sscanf(s, "Quota: needed %d or %d tiles this turn", a, b)
 }
 
-// Climbing the Ranks reports the drop: at rank 6 with no 6-tile play but a
-// 5-tile one (and a 2-tile one), this turn calls for 5 - not 6, not 2.
-func TestClimbTilesThisTurnDrops(t *testing.T) {
+// Climbing the Ranks (2026-12-18 rework): the previous turn's count, one
+// fewer or one more after a scoring play; 6 or fewer after a turn that
+// didn't score; anything before the first turn.
+func TestClimbRange(t *testing.T) {
 	tiles := func(n int) []MoveTile {
 		out := make([]MoveTile, n)
 		for i := range out {
@@ -59,16 +60,21 @@ func TestClimbTilesThisTurnDrops(t *testing.T) {
 		}
 		return out
 	}
-	play := func(n int) scoredCandidate { return scoredCandidate{detailed: &DetailedMove{Tiles: tiles(n)}} }
-	turns := []SimTurn{{Player: 1, Type: "play", Tiles: tiles(5)}} // last play 5 tiles -> rank 6
-	candidates := []scoredCandidate{play(5), play(2), {isExchange: true, exchangeTiles: "ABCDEF"}}
-	if got := climbTilesThisTurn(candidates, turns, 1, 7); got != 5 {
-		t.Fatalf("climb tiles = %d, want 5", got)
+	cases := []struct {
+		turns  []SimTurn
+		lo, hi int
+	}{
+		{nil, 1, 7},
+		{[]SimTurn{{Player: 1, Type: "play", Score: 20, Tiles: tiles(4)}}, 3, 5},
+		{[]SimTurn{{Player: 1, Type: "play", Score: 20, Tiles: tiles(1)}}, 1, 2},
+		{[]SimTurn{{Player: 1, Type: "play", Score: 80, Tiles: tiles(7)}}, 6, 7},
+		{[]SimTurn{{Player: 1, Type: "play", Score: 0, Tiles: tiles(4)}}, 1, 6},
+		{[]SimTurn{{Player: 1, Type: "play", Score: 20, Tiles: tiles(4)}, {Player: 1, Type: "exchange"}}, 1, 6},
+		{[]SimTurn{{Player: 1, Type: "pass"}, {Player: 2, Type: "play", Score: 9, Tiles: tiles(2)}}, 1, 6},
 	}
-	if got := climbTilesThisTurn([]scoredCandidate{play(6), play(5)}, turns, 1, 7); got != 6 {
-		t.Fatalf("climb tiles with a 6-tile play = %d, want 6", got)
-	}
-	if got := climbTilesThisTurn(nil, turns, 1, 7); got != 0 {
-		t.Fatalf("climb tiles with no plays = %d, want 0", got)
+	for i, c := range cases {
+		if lo, hi := climbRange(c.turns, 1, 7); lo != c.lo || hi != c.hi {
+			t.Fatalf("case %d: got %d-%d, want %d-%d", i, lo, hi, c.lo, c.hi)
+		}
 	}
 }

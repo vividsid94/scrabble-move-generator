@@ -643,14 +643,26 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 	// The board as it was before the most recent play (I'll Take That
 	// compares what a rack could reach then and now).
 	var boardBeforeLastPlay *board.GameBoard
-	// Devil On Your Shoulder: each holder's turns since they last obeyed.
-	devilSinceObey := map[int]int{}
+	// Devil On Your Shoulder: each holder's turns left until they must obey
+	// (0 = this turn), set from the rule's cycle on first use. Same count as
+	// whiffers-api's devilTurnsLeft: -1 a turn, +cycle for obeying.
+	devilLeft := map[int]int{}
+	devilCycle := 4
 	endReason := ""
 	lossPlayer, lossReason := 0, ""
 
 	// Minefield: each holder's 3x3 zone, rolled once per game. It
 	// applies to BOTH players - whoever places a tile inside loses - but only
 	// its holder knows where it is.
+	// Blast Door: each holder's marked squares, rolled once per game.
+	markedSquares := map[int][][2]int{}
+	for i, bot := range []BotConfig{player1Bot, player2Bot} {
+		if bot.DrawbackID != nil {
+			if def, ok := drawbackByID[*bot.DrawbackID]; ok && def.Rule.Type == "uncoveredMarkedPenalty" {
+				markedSquares[i+1] = rollMarkedSquares(def.Rule.N)
+			}
+		}
+	}
 	var claustroZones []claustroZone
 	for i, bot := range []BotConfig{player1Bot, player2Bot} {
 		if bot.DrawbackID != nil {
@@ -808,25 +820,31 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 					opened = openedPremiumSquares(turns, currentPlayer, bd, reachableSquares(rawMoves, bd, alph), reachBefore)
 				}
 				extras := drawbackExtras{Opened: opened}
+				rule := def.Rule
+				if rule.Type == "usesLetter" {
+					rule.Letter = rollLawLetter() // Letter Of The Law: this turn's letter
+				}
 				if def.Rule.Type == "obeyDevil" {
 					if d := devilMove(candidates); d != nil {
 						copyOfDevil := *d
 						devilThisTurn = &copyOfDevil
 					}
-					extras.MustObeyDevil = devilSinceObey[currentPlayer] >= int(def.Rule.Value)-1
+					if _, seen := devilLeft[currentPlayer]; !seen {
+						devilLeft[currentPlayer] = int(def.Rule.Value) - 1
+					}
+					devilCycle = int(def.Rule.Value)
+					extras.MustObeyDevil = devilLeft[currentPlayer] == 0
 				}
-				candidates, drawbackDebug = filterCandidatesByDrawback(candidates, def.Rule, currentRack, bd, len(pool), turns, currentPlayer, extras)
+				candidates, drawbackDebug = filterCandidatesByDrawback(candidates, rule, currentRack, bd, len(pool), turns, currentPlayer, extras)
+				if def.Rule.Type == "obeyDevil" && extras.MustObeyDevil {
+					candidates = botObeysDevil(candidates) // see drawback_turn.go
+				}
 			}
 		}
 
-		// A bot avoids its OWN Minefield zone when it has a safe option.
-		// It doesn't know where the opponent's zone is, so it can walk in.
+		// Minefield is invisible to both players, its holder included
+		// (Kevin, 2026-12-18), so a bot doesn't steer around any zone.
 		var ownZones []claustroZone
-		for _, z := range claustroZones {
-			if z.Holder == currentPlayer {
-				ownZones = append(ownZones, z)
-			}
-		}
 		if len(ownZones) > 0 {
 			safe := make([]scoredCandidate, 0, len(candidates))
 			for _, c := range candidates {
@@ -1038,6 +1056,15 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 					turn.Score = 0
 				}
 			}
+			// Divine Gift (the opponent's): this player's bonus squares are
+			// stronger - unknown to them, so it doesn't change their pick.
+			oppBot := player1Bot
+			if currentPlayer == 1 {
+				oppBot = player2Bot
+			}
+			if oppBot.DrawbackID != nil && holdsGift(*oppBot.DrawbackID) {
+				turn.Score += giftBonus(chosen, bd)
+			}
 			turn.Position = chosen.detailed.StartPosition
 			turn.Direction = chosen.detailed.Direction
 			turn.Tiles = chosen.detailed.Tiles
@@ -1088,11 +1115,11 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 		turn.HotspotLoadAfter = hotspotLoad(bd)
 		turns = append(turns, turn)
 		if devilThisTurn != nil {
+			left := devilLeft[currentPlayer] - 1
 			if chosen != nil && sameCandidate(chosen, devilThisTurn) {
-				devilSinceObey[currentPlayer] = 0
-			} else {
-				devilSinceObey[currentPlayer]++
+				left += devilCycle
 			}
+			devilLeft[currentPlayer] = max(0, left)
 		}
 
 		// Tile values follow the tiles (before Demotion / Unusual change letters).
@@ -1205,6 +1232,24 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 			score1 = 0
 		} else {
 			score2 = 0
+		}
+	}
+
+	// Chromophobia, Blast Door: points off once the game is over.
+	if endReason != "drawbackLoss" {
+		for i, bot := range []BotConfig{player1Bot, player2Bot} {
+			if bot.DrawbackID == nil {
+				continue
+			}
+			if def, ok := drawbackByID[*bot.DrawbackID]; ok {
+				if pen := endPenalty(def.Rule, bd, markedSquares[i+1]); pen > 0 {
+					if i == 0 {
+						score1 -= pen
+					} else {
+						score2 -= pen
+					}
+				}
+			}
 		}
 	}
 

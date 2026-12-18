@@ -51,6 +51,11 @@ type DrawbackMovesRequest struct {
 	Highlighted string `json:"highlighted,omitempty"`
 	// Devil On Your Shoulder: the caller's count says this turn must obey.
 	MustObeyDevil bool `json:"mustObeyDevil,omitempty"`
+	// Letter Of The Law: this turn's letter (rolled by the caller).
+	LawLetter string `json:"lawLetter,omitempty"`
+	// The opponent's drawback, for the ones that change this player's own
+	// scoring (Divine Gift: each move's giftBonus).
+	OpponentDrawbackID int `json:"opponentDrawbackId,omitempty"`
 	// ForBot: pick like a bot - avoid moves that break its own lose rule,
 	// and its own Minefield zones, when it has a safe option. A human is
 	// never stopped from making a losing move (the client warns instead).
@@ -86,6 +91,9 @@ type DrawbackMove struct {
 	Leave         string     `json:"leave"`
 	TotalValue    float64    `json:"totalValue"`
 	WordStarts    []string   `json:"wordStarts,omitempty"`
+	// Divine Gift (the opponent's): what this play really scores on top of
+	// Score - kept from the player until the game ends.
+	GiftBonus int `json:"giftBonus,omitempty"`
 }
 
 type DrawbackMovesResponse struct {
@@ -100,10 +108,6 @@ type DrawbackMovesResponse struct {
 	Devil *DrawbackMove `json:"devil,omitempty"`
 	// Restlessness: each rack tile's count.
 	Timers []RestlessTile `json:"timers,omitempty"`
-	// Climbing the Ranks: how many tiles this turn really calls for - the
-	// rank, or fewer when no play of that size fits (0: no play fits at
-	// all). Lets the panel show the drop instead of just the rank.
-	ClimbTiles int `json:"climbTiles,omitempty"`
 	ProposedAllowed bool           `json:"proposedAllowed"`
 	ProposedReason  string         `json:"proposedReason,omitempty"`
 	Debug           string         `json:"debug,omitempty"`
@@ -274,6 +278,12 @@ func judgeDrawbackTurn(req DrawbackMovesRequest) (*DrawbackMovesResponse, error)
 		return nil, err
 	}
 	rule := def.Rule
+	if rule.Type == "usesLetter" {
+		rule.Letter = req.LawLetter
+		if rule.Letter == "" {
+			rule.Letter = rollLawLetter()
+		}
+	}
 	bd, played := boardFromStrings(req.Board, gd)
 	all := turnCandidates(bd, gd, req.Rack, req.PoolSize)
 	if played == 0 {
@@ -345,6 +355,13 @@ func judgeDrawbackTurn(req DrawbackMovesRequest) (*DrawbackMovesResponse, error)
 		allowed = filtered
 	}
 
+	// Devil On Your Shoulder: a bot obeys when the devil is due. Exchanging
+	// stays open to a person, but an exchange doesn't obey, so a bot that
+	// always prefers one would exchange for the rest of the game.
+	if req.ForBot && rule.Type == "obeyDevil" && extras.MustObeyDevil {
+		allowed = botObeysDevil(allowed)
+	}
+
 	// A bot also keeps out of its own Minefield zones when it can.
 	if req.ForBot && len(req.Zones) > 0 {
 		safe := make([]scoredCandidate, 0, len(allowed))
@@ -402,11 +419,13 @@ func judgeDrawbackTurn(req DrawbackMovesRequest) (*DrawbackMovesResponse, error)
 	for pos := range extras.Opened {
 		resp.Opened = append(resp.Opened, [2]int{pos.row, pos.col})
 	}
-	if rule.Type == "climbTileCount" {
-		resp.ClimbTiles = climbTilesThisTurn(all, req.Turns, req.Player, rule.MaxTiles)
-	}
+	gift := holdsGift(req.OpponentDrawbackID)
 	for i := 0; i < len(allowed) && i < req.Limit; i++ {
-		resp.Moves = append(resp.Moves, toDrawbackMove(&allowed[i], bd, fullScores))
+		m := toDrawbackMove(&allowed[i], bd, fullScores)
+		if gift {
+			m.GiftBonus = giftBonus(&allowed[i], bd)
+		}
+		resp.Moves = append(resp.Moves, m)
 	}
 
 	// Judge the proposed move: found among the allowed moves, or not.
@@ -442,6 +461,9 @@ func judgeProposed(req DrawbackMovesRequest, rule DrawbackRule, name string, all
 	}
 	if c := find(allowed); c != nil {
 		m := toDrawbackMove(c, bd, fullScores)
+		if holdsGift(req.OpponentDrawbackID) {
+			m.GiftBonus = giftBonus(c, bd)
+		}
 		resp.Proposed = &m
 		resp.ProposedAllowed = true
 		return
