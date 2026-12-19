@@ -1011,11 +1011,13 @@ func compareFloat(actual float64, comparator string, threshold float64) bool {
 
 type rcPos struct{ row, col int }
 
-// tunnelSquares is Tunnel Vision's target squares: take the last word that
-// put tiles on the board, by either player (its whole main word, including
-// tiles it ran through), and from each of its tiles walk up, down, left and
-// right to the first empty square on bd. nil before any word is on the
-// board (anything goes). evaluate.js tunnelSquares, same.
+// tunnelSquares is Tunnel Vision's target squares: take the last play that
+// put tiles on the board, by either player, and from each tile that play
+// actually placed walk up, down, left and right to the first empty square
+// on bd. Tiles the word only ran through are already on the board, so they
+// are not origins - otherwise a hook through an old word lights squares
+// beside that older word. nil before any word is on the board (anything
+// goes). drawbackDisplay.js tunnelSquares, same.
 func tunnelSquares(turns []SimTurn, bd *board.GameBoard) map[rcPos]bool {
 	steps := [4][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
 	inBounds := func(r, c int) bool { return r >= 0 && r < 15 && c >= 0 && c < 15 }
@@ -1026,6 +1028,9 @@ func tunnelSquares(turns []SimTurn, bd *board.GameBoard) map[rcPos]bool {
 		}
 		squares := map[rcPos]bool{}
 		for _, tile := range t.Tiles {
+			if !tile.IsNew {
+				continue
+			}
 			for _, d := range steps {
 				r, c := tile.Row+d[0], tile.Col+d[1]
 				for inBounds(r, c) && bd.GetLetter(r, c) != 0 {
