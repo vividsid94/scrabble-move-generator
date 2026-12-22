@@ -34,6 +34,7 @@ func TestRequireInternalKey(t *testing.T) {
 		{"/simulate-series", "s3cret", http.StatusOK},
 		{"/solve-endgame-exact", "", http.StatusForbidden},
 		{"/bulk-move-gen", "", http.StatusForbidden},
+		{"/coach-grade", "", http.StatusForbidden},
 		{"/generate-moves", "", http.StatusOK}, // open calls stay open
 		{"/validate-words", "", http.StatusOK},
 	}

@@ -22,6 +22,7 @@ var internalOnlyPaths = map[string]bool{
 	"/endgame-run":           true,
 	"/simulate-series":       true,
 	"/champ-moves":           true,
+	"/coach-grade":           true,
 	"/winny-move":            true,
 	"/defense-sim":           true,
 	"/game-top-moves":        true,

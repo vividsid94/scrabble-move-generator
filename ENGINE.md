@@ -65,6 +65,7 @@ switched over, and say what still runs on its own code.
   All-Star, Diana...): the bot-turn code and `persona.go`.
 - Ask Wally / the analysis move list (`/generate-moves`).
 - Ask Wilma quick sim and defense (`champ_sim.go`, `/defense-sim`).
+- Coach's move grades (`coach_grade.go`, `/coach-grade`; asked for by whiffers-api `games/coach.js`).
 - Endgame solver, puzzle hunts (`/puzzle-run`, `/endgame-run`), Inch,
   Drawbacks bots.
 - Tests/tuning: `winny_matchup_test.go`, the sid rule sets and

@@ -366,6 +366,7 @@ func main() {
 	http.HandleFunc("/solve-endgame-explain", solveEndgameExplainHandler)
 	http.HandleFunc("/simulate-series", simulateSeriesHandler)
 	http.HandleFunc("/champ-moves", champMovesHandler)
+	http.HandleFunc("/coach-grade", coachGradeHandler)
 	http.HandleFunc("/winny-move", winnyMoveHandler)
 	http.HandleFunc("/defense-sim", defenseSimHandler)
 	http.HandleFunc("/board-metrics", boardMetricsHandler)
