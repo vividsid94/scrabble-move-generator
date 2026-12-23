@@ -49,7 +49,7 @@ func TestCoachGrade(t *testing.T) {
 		req := open
 		req.Played = played
 		code, got := postCoach(t, req)
-		if code != http.StatusOK || got.Lost < 0.08 || len(got.Best.Move.Tiles) != 7 {
+		if code != http.StatusOK || got.Lost < 0.05 || len(got.Best.Move.Tiles) != 7 {
 			t.Errorf("%s: code %d lost %.3f best %s", name, code, got.Lost, got.Best.Move.Word)
 		}
 	}

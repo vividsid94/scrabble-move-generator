@@ -109,10 +109,15 @@ type CoachGradeResponse struct {
 	Lost    float64 `json:"lost"`
 	LostErr float64 `json:"lostErr"`
 	// PointsLost: endgames only.
-	PointsLost int   `json:"pointsLost"`
-	Iterations int   `json:"iterations"` // playouts of each move still in at the end
-	Incomplete bool  `json:"incomplete"` // ran out of time
-	ElapsedMs  int64 `json:"elapsedMs"`
+	PointsLost int `json:"pointsLost"`
+	// SpreadLost is how many points worse you end up on average (leaves
+	// counted), from the same playouts, with its standard error. It tells
+	// moves apart when the game's all but won or lost. Not for endgames.
+	SpreadLost    float64 `json:"spreadLost"`
+	SpreadLostErr float64 `json:"spreadLostErr"`
+	Iterations    int     `json:"iterations"` // playouts of each move still in at the end
+	Incomplete    bool    `json:"incomplete"` // ran out of time
+	ElapsedMs     int64   `json:"elapsedMs"`
 }
 
 func coachTilesKey(tiles []MoveTile) string {
@@ -167,6 +172,7 @@ type coachRun struct {
 	choice champChoice
 	rank   int
 	wins   []float64
+	spread []float64
 	out    bool
 }
 
@@ -229,8 +235,10 @@ func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *co
 			}
 		}
 		results := make([][]float64, len(active))
+		spreads := make([][]float64, len(active))
 		for i := range results {
 			results[i] = make([]float64, size)
+			spreads[i] = make([]float64, size)
 		}
 		var next atomic.Int64
 		var stopped atomic.Bool
@@ -252,6 +260,7 @@ func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *co
 					// The same seed for every move in this playout: same deal.
 					w.rng.Seed(seed + int64(done+it)*7919)
 					results[c][it], _ = w.playout(root, &active[c].choice)
+					spreads[c][it] = w.lead
 				}
 			}(w)
 		}
@@ -261,6 +270,7 @@ func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *co
 		}
 		for i, r := range active {
 			r.wins = append(r.wins, results[i]...)
+			r.spread = append(r.spread, spreads[i]...)
 		}
 		done += size
 		if done >= coachPruneAfter {
@@ -472,6 +482,7 @@ func coachGradeHandler(w http.ResponseWriter, r *http.Request) {
 	resp := CoachGradeResponse{Best: best.toMove(bd), Played: played.toMove(bd), TopStatic: runs[0].toMove(bd), Iterations: len(best.wins), Incomplete: cut}
 	if best != played {
 		resp.Lost, resp.LostErr = pairedDiff(best.wins, played.wins)
+		resp.SpreadLost, resp.SpreadLostErr = pairedDiff(best.spread, played.spread)
 	}
 	send(resp)
 }

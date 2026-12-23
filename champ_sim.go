@@ -244,6 +244,9 @@ type champWorker struct {
 	bd  *board.GameBoard
 	gen *movegen.GordonGenerator
 	rng *rand.Rand
+	// lead: the last playout's final score difference, with both leaves
+	// counted if it stopped before the end of the game.
+	lead float64
 }
 
 func newChampWorker(root *champRoot, seed int64) *champWorker {
@@ -326,6 +329,7 @@ func (w *champWorker) playout(root *champRoot, cand *champChoice) (float64, floa
 	}
 
 	spread := float64(scores[0] - scores[1])
+	w.lead = spread
 	if ended {
 		switch {
 		case spread > 0:
@@ -338,6 +342,7 @@ func (w *champWorker) playout(root *champRoot, cand *champChoice) (float64, floa
 	// Leaves count too: yours added, the opponent's taken away. The table is
 	// for the player about to move, so flip it when that's the opponent.
 	lead := spread + lastLeave[0] - lastLeave[1]
+	w.lead = lead
 	unseen := len(bag) + 7
 	if p == 0 {
 		return winChance(lead, unseen), spread
