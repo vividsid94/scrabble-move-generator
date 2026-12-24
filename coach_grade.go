@@ -17,6 +17,11 @@ package main
 //     opponent's rack is known, so the endgame solver answers instead and
 //     the result is in points (endgame: true).
 //
+// With stopBelow set (the least loss that counts as a mistake), it stops as
+// soon as your move is clearly fine (early: true): most good moves don't need
+// the full run. A mistake always gets it, because Why (what the better move
+// does differently) feeds what Wally says (whiffers-api games/coachTalk.js).
+//
 // Unlike /champ-moves, a few can run at once: see coachSlots.
 
 import (
@@ -43,6 +48,7 @@ const (
 	coachBatch          = 100
 	coachPruneAfter     = 150
 	coachPruneMargin    = 3.0 // std errors behind the leader before a move is dropped
+	coachEarlyMargin    = 3.0 // std errors clear of stopBelow before stopping early
 	coachDefaultSeconds = 8.0
 	coachMaxSeconds     = 20.0
 	coachMaxAtOnce      = 4
@@ -85,6 +91,7 @@ type CoachGradeRequest struct {
 	Played        CoachPlayed `json:"played"`
 	Iterations    int         `json:"iterations,omitempty"`
 	Seconds       float64     `json:"seconds,omitempty"`
+	StopBelow     float64     `json:"stopBelow,omitempty"` // win chance lost, 0-1
 }
 
 type CoachMove struct {
@@ -97,6 +104,27 @@ type CoachMove struct {
 	StaticRank int     `json:"staticRank"`
 	// Spread is the final score difference, in an endgame only.
 	Spread int `json:"spread"`
+}
+
+// CoachWhy is what happens after the best move and after yours, on average
+// over the same deals.
+type CoachWhy struct {
+	Best   CoachAfter `json:"best"`
+	Played CoachAfter `json:"played"`
+	// Std errors of the difference between the two.
+	ReplyErr float64 `json:"replyErr"`
+	NextErr  float64 `json:"nextErr"`
+	// LaneGain is how many more points a game the opponent's reply scores in
+	// each lane after yours: rows 0-14, then columns.
+	LaneGain [30]float64 `json:"laneGain"`
+}
+
+type CoachAfter struct {
+	Reply      float64 `json:"reply"`      // points the opponent scores back
+	ReplyBingo float64 `json:"replyBingo"` // how often it's a bingo, 0-1
+	Next       float64 `json:"next"`       // points you score after that
+	NextBingo  float64 `json:"nextBingo"`
+	Leaves     float64 `json:"leaves"`
 }
 
 type CoachGradeResponse struct {
@@ -115,9 +143,12 @@ type CoachGradeResponse struct {
 	// moves apart when the game's all but won or lost. Not for endgames.
 	SpreadLost    float64 `json:"spreadLost"`
 	SpreadLostErr float64 `json:"spreadLostErr"`
-	Iterations    int     `json:"iterations"` // playouts of each move still in at the end
-	Incomplete    bool    `json:"incomplete"` // ran out of time
-	ElapsedMs     int64   `json:"elapsedMs"`
+	// Why is left out for endgames, early answers and the best move itself.
+	Why        *CoachWhy `json:"why,omitempty"`
+	Early      bool      `json:"early"`      // stopped once it was clearly fine
+	Iterations int       `json:"iterations"` // playouts of each move still in at the end
+	Incomplete bool      `json:"incomplete"` // ran out of time
+	ElapsedMs  int64     `json:"elapsedMs"`
 }
 
 func coachTilesKey(tiles []MoveTile) string {
@@ -173,6 +204,7 @@ type coachRun struct {
 	rank   int
 	wins   []float64
 	spread []float64
+	parts  []playoutParts
 	out    bool
 }
 
@@ -214,8 +246,8 @@ func leaderOf(runs []*coachRun) *coachRun {
 }
 
 // coachSim plays every run forward together until iterations, the deadline
-// or ctx. Returns true if it was cut short.
-func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *coachRun, iterations int, deadline time.Time) bool {
+// or ctx, or until played clearly loses less than stopBelow (0 = never).
+func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *coachRun, iterations int, deadline time.Time, stopBelow float64) (cut, early bool) {
 	workers := make([]*champWorker, coachWorkerCount())
 	for i := range workers {
 		workers[i] = newChampWorker(root, 1)
@@ -236,9 +268,11 @@ func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *co
 		}
 		results := make([][]float64, len(active))
 		spreads := make([][]float64, len(active))
+		parts := make([][]playoutParts, len(active))
 		for i := range results {
 			results[i] = make([]float64, size)
 			spreads[i] = make([]float64, size)
+			parts[i] = make([]playoutParts, size)
 		}
 		var next atomic.Int64
 		var stopped atomic.Bool
@@ -260,21 +294,25 @@ func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *co
 					// The same seed for every move in this playout: same deal.
 					w.rng.Seed(seed + int64(done+it)*7919)
 					results[c][it], _ = w.playout(root, &active[c].choice)
-					spreads[c][it] = w.lead
+					spreads[c][it], parts[c][it] = w.lead, w.parts
 				}
 			}(w)
 		}
 		wg.Wait()
 		if stopped.Load() {
-			return true // an unfinished batch isn't a fair comparison: leave it out
+			return true, false // an unfinished batch isn't a fair comparison: leave it out
 		}
 		for i, r := range active {
 			r.wins = append(r.wins, results[i]...)
 			r.spread = append(r.spread, spreads[i]...)
+			r.parts = append(r.parts, parts[i]...)
 		}
 		done += size
 		if done >= coachPruneAfter {
 			lead := leaderOf(runs)
+			if clearlyFine(lead, played, stopBelow) {
+				return false, true
+			}
 			for _, r := range active {
 				if r == lead || r == played {
 					continue
@@ -285,7 +323,59 @@ func coachSim(ctx context.Context, root *champRoot, runs []*coachRun, played *co
 			}
 		}
 	}
-	return false
+	return false, false
+}
+
+// clearlyFine: played loses less than stopBelow, well clear of the noise. Not
+// in a game that's nearly won or lost, where the coach counts points instead.
+func clearlyFine(lead, played *coachRun, stopBelow float64) bool {
+	if stopBelow <= 0 {
+		return false
+	}
+	if win := meanOf(lead.wins); win < 0.25 || win > 0.97 {
+		return false
+	}
+	if lead == played {
+		return true
+	}
+	d, se := pairedDiff(lead.wins, played.wins)
+	return d+coachEarlyMargin*se < stopBelow
+}
+
+// whyOf compares what follows the best move and yours, deal by deal.
+func whyOf(best, played *coachRun) *CoachWhy {
+	n := min(len(best.parts), len(played.parts))
+	if n < 2 {
+		return nil
+	}
+	out := &CoachWhy{}
+	for _, side := range []struct {
+		to    *CoachAfter
+		parts []playoutParts
+		sign  float64
+	}{{&out.Best, best.parts[:n], -1}, {&out.Played, played.parts[:n], 1}} {
+		for _, p := range side.parts {
+			side.to.Reply += p.reply / float64(n)
+			side.to.ReplyBingo += p.replyBingo / float64(n)
+			side.to.Next += p.next / float64(n)
+			side.to.NextBingo += p.nextBingo / float64(n)
+			side.to.Leaves += p.leaves / float64(n)
+			if p.lane >= 0 {
+				out.LaneGain[p.lane] += side.sign * p.reply / float64(n)
+			}
+		}
+	}
+	diffErr := func(of func(playoutParts) float64) float64 {
+		a, b := make([]float64, n), make([]float64, n)
+		for i := range a {
+			a[i], b[i] = of(best.parts[i]), of(played.parts[i])
+		}
+		_, se := pairedDiff(a, b)
+		return se
+	}
+	out.ReplyErr = diffErr(func(p playoutParts) float64 { return p.reply })
+	out.NextErr = diffErr(func(p playoutParts) float64 { return p.next })
+	return out
 }
 
 func (r *coachRun) toMove(bd *board.GameBoard) CoachMove {
@@ -473,16 +563,19 @@ func coachGradeHandler(w http.ResponseWriter, r *http.Request) {
 		played = &coachRun{choice: champChoice{kind: champPass, leave: sortLeaveString(req.Rack), total: getLeaveValue(sortLeaveString(req.Rack))}}
 		runs = append(runs, played)
 	}
-	cut := coachSim(r.Context(), root, runs, played, iterations, start.Add(budget))
+	cut, early := coachSim(r.Context(), root, runs, played, iterations, start.Add(budget), req.StopBelow)
 	if len(played.wins) == 0 {
 		http.Error(w, "The coach ran out of time", http.StatusServiceUnavailable)
 		return
 	}
 	best := leaderOf(runs)
-	resp := CoachGradeResponse{Best: best.toMove(bd), Played: played.toMove(bd), TopStatic: runs[0].toMove(bd), Iterations: len(best.wins), Incomplete: cut}
+	resp := CoachGradeResponse{Best: best.toMove(bd), Played: played.toMove(bd), TopStatic: runs[0].toMove(bd), Iterations: len(best.wins), Incomplete: cut, Early: early}
 	if best != played {
 		resp.Lost, resp.LostErr = pairedDiff(best.wins, played.wins)
 		resp.SpreadLost, resp.SpreadLostErr = pairedDiff(best.spread, played.spread)
+		if !early {
+			resp.Why = whyOf(best, played)
+		}
 	}
 	send(resp)
 }

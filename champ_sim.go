@@ -247,6 +247,26 @@ type champWorker struct {
 	// lead: the last playout's final score difference, with both leaves
 	// counted if it stopped before the end of the game.
 	lead float64
+	// parts: what happened in the last playout, for Coach's reasons.
+	parts playoutParts
+}
+
+// playoutParts splits a playout up: the opponent's reply, your next play and
+// the leaves at the end. With the points the move itself scored they add up
+// to lead, when the playout is two plies long.
+type playoutParts struct {
+	reply, next           float64 // points
+	replyBingo, nextBingo float64 // 0 or 1
+	leaves                float64 // yours less theirs
+	lane                  int     // where the reply went: row 0-14, 15 + column, or -1
+}
+
+func laneOf(m *macondomove.Move) int {
+	row, col, down := m.CoordsAndVertical()
+	if down {
+		return 15 + col
+	}
+	return row
 }
 
 func newChampWorker(root *champRoot, seed int64) *champWorker {
@@ -257,6 +277,7 @@ func newChampWorker(root *champRoot, seed int64) *champWorker {
 // playout plays one random continuation of cand and returns the win
 // chance for the root player and the final score difference.
 func (w *champWorker) playout(root *champRoot, cand *champChoice) (float64, float64) {
+	w.parts = playoutParts{lane: -1}
 	w.bd.CopyFrom(root.bd)
 	pool := make([]rune, len(root.unseen))
 	copy(pool, root.unseen)
@@ -324,6 +345,17 @@ func (w *champWorker) playout(root *champRoot, cand *champChoice) (float64, floa
 	for turn := 0; !ended && turn < maxTurns; turn++ {
 		c := champStaticBest(w.gen, racks[p], len(bag), rackPointValue(racks[1-p]))
 		// The move list is reused by the next GenAll, so play it right away.
+		if turn < 2 && c.kind == champPlay {
+			bingo := 0.0
+			if c.m.TilesPlayed() == 7 {
+				bingo = 1
+			}
+			if turn == 0 {
+				w.parts.reply, w.parts.replyBingo, w.parts.lane = float64(c.score), bingo, laneOf(c.m)
+			} else {
+				w.parts.next, w.parts.nextBingo = float64(c.score), bingo
+			}
+		}
 		apply(p, &c)
 		p = 1 - p
 	}
@@ -341,7 +373,8 @@ func (w *champWorker) playout(root *champRoot, cand *champChoice) (float64, floa
 	}
 	// Leaves count too: yours added, the opponent's taken away. The table is
 	// for the player about to move, so flip it when that's the opponent.
-	lead := spread + lastLeave[0] - lastLeave[1]
+	w.parts.leaves = lastLeave[0] - lastLeave[1]
+	lead := spread + w.parts.leaves
 	w.lead = lead
 	unseen := len(bag) + 7
 	if p == 0 {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -53,9 +54,39 @@ func TestCoachGrade(t *testing.T) {
 			t.Errorf("%s: code %d lost %.3f best %s", name, code, got.Lost, got.Best.Move.Word)
 		}
 	}
+	// Why it's worse: the parts add up to the points lost, two plies on.
 	req := open
+	req.Played = word(7, "TIN")
+	_, got := postCoach(t, req)
+	if got.Why == nil || got.Early {
+		t.Fatalf("no reason given: %+v", got)
+	}
+	after, mine := got.Why.Best, got.Why.Played
+	sum := float64(got.Best.Move.Score-got.Played.Move.Score) + mine.Reply - after.Reply + after.Next - mine.Next + after.Leaves - mine.Leaves
+	if math.Abs(sum-got.SpreadLost) > 0.01 {
+		t.Errorf("parts add up to %.2f, lost %.2f", sum, got.SpreadLost)
+	}
+	lanes := 0.0
+	for _, v := range got.Why.LaneGain {
+		lanes += v
+	}
+	if math.Abs(lanes-(mine.Reply-after.Reply)) > 0.01 {
+		t.Errorf("lanes add up to %.2f, reply %.2f", lanes, mine.Reply-after.Reply)
+	}
+	// A mistake still gets the full run; the best move stops early.
+	req.StopBelow = 0.05
+	if _, got = postCoach(t, req); got.Early || got.Why == nil {
+		t.Errorf("a mistake was let off early: %+v", got)
+	}
+	req.Played, req.Iterations = CoachPlayed{Tiles: newTilesOnly(got.Best.Move.Tiles)}, 1000
+	if _, got = postCoach(t, req); !got.Early || got.Iterations >= 1000 || got.Lost > 0.05 {
+		t.Errorf("the best move took the full run: %+v", got)
+	}
+
+	req = open
 	req.Played = word(7, "ZZZ")
-	if code, _ := postCoach(t, req); code != http.StatusBadRequest {
+	code, _ := postCoach(t, req)
+	if code != http.StatusBadRequest {
 		t.Errorf("impossible move: code %d", code)
 	}
 
@@ -96,7 +127,7 @@ func TestCoachGrade(t *testing.T) {
 		}
 		p = 3 - p
 	}
-	code, got := postCoach(t, CoachGradeRequest{Board: board, Rack: strings.Join(racks[p-1], ""), Unseen: strings.Join(racks[2-p], "")})
+	code, got = postCoach(t, CoachGradeRequest{StopBelow: 0.05, Board: board, Rack: strings.Join(racks[p-1], ""), Unseen: strings.Join(racks[2-p], "")})
 	if code != http.StatusOK || !got.Endgame || got.PointsLost <= 0 || got.Best.StaticRank == 0 {
 		t.Errorf("endgame: code %d %+v", code, got)
 	}
