@@ -1247,7 +1247,9 @@ func newTileValues(rack []TileValue, board [][3]int) *tileValues {
 // word it forms (main word and cross words, walked on bd, the board before
 // the move), letter and word multipliers on the new tiles only, plus 50 for
 // using all 7 tiles. With every value normal it equals the usual score.
-func valuedScore(c *scoredCandidate, bd *board.GameBoard, vals *tileValues) int {
+// chosen (optional) names the value of the copy played on a square, when the
+// player picked one other than the highest.
+func valuedScore(c *scoredCandidate, bd *board.GameBoard, vals *tileValues, chosen map[rcPos]int) int {
 	used := map[string]int{}
 	newValue := map[rcPos]int{}
 	newCount := 0
@@ -1264,8 +1266,8 @@ func valuedScore(c *scoredCandidate, bd *board.GameBoard, vals *tileValues) int 
 		if list := vals.Rack[key]; used[key] < len(list) {
 			value = list[used[key]]
 		}
-		if t.IsBlank {
-			value = 0
+		if v, ok := chosen[rcPos{t.Row, t.Col}]; ok {
+			value = v
 		}
 		used[key]++
 		newValue[rcPos{t.Row, t.Col}] = value
@@ -1480,7 +1482,7 @@ func rescoreWithValues(cands []scoredCandidate, bd *board.GameBoard, vals *tileV
 	out := make([]scoredCandidate, len(cands))
 	for i, c := range cands {
 		if !c.isExchange {
-			valued := valuedScore(&c, bd, vals)
+			valued := valuedScore(&c, bd, vals, nil)
 			delta := float64(c.detailed.Score - valued)
 			d := *c.detailed
 			d.Score = valued

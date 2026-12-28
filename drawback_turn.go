@@ -65,6 +65,10 @@ type DrawbackMovesRequest struct {
 	// letters of an exchange ("?" for a blank).
 	Proposed         []MoveTile `json:"proposed,omitempty"`
 	ProposedExchange string     `json:"proposedExchange,omitempty"`
+	// ProposedValues: what each proposed tile is worth to the player ([row,
+	// col, value]) - which copy they played when two of a letter differ
+	// (Decay). Left out: each letter's highest-valued copies.
+	ProposedValues [][3]int `json:"proposedValues,omitempty"`
 	// Limit: how many allowed moves to return, best first (0 = none).
 	Limit int `json:"limit,omitempty"`
 	// Regicide, Decay, Goose Egg: what this player's rack tiles are worth
@@ -454,7 +458,7 @@ func judgeProposed(req DrawbackMovesRequest, rule DrawbackRule, name string, all
 		want := newTilesKey(proposed)
 		for i := range list {
 			if !list[i].isExchange && newTilesKey(list[i].detailed.Tiles) == want {
-				return &list[i]
+				return withProposedValues(list[i], req, bd)
 			}
 		}
 		return nil
@@ -475,6 +479,24 @@ func judgeProposed(req DrawbackMovesRequest, rule DrawbackRule, name string, all
 		return
 	}
 	resp.ProposedReason = "That isn't a legal move"
+}
+
+// withProposedValues: the candidate rescored with the very copies the player
+// chose (ProposedValues), or as it is when they named none.
+func withProposedValues(c scoredCandidate, req DrawbackMovesRequest, bd *board.GameBoard) *scoredCandidate {
+	vals := newTileValues(req.RackValues, req.BoardValues)
+	if vals == nil || len(req.ProposedValues) == 0 {
+		return &c
+	}
+	chosen := map[rcPos]int{}
+	for _, v := range req.ProposedValues {
+		chosen[rcPos{v[0], v[1]}] = v[2]
+	}
+	d := *c.detailed
+	d.Score = valuedScore(&c, bd, vals, chosen)
+	c.total += float64(d.Score - c.detailed.Score)
+	c.detailed = &d
+	return &c
 }
 
 // reachableFromCandidates: every square some word play in candidates puts a
