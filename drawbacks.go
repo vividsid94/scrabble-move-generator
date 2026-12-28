@@ -1856,26 +1856,13 @@ func evaluateDrawback(rule DrawbackRule, c *scoredCandidate, preMoveRack string,
 	// failure, for all four of these - early game turns shouldn't be
 	// unplayable just because there's no history yet.
 
-	// Crisscross: same 1-tile-play exemption Fear of Heights/Vertie already
-	// use (a play that's just one tile long has no real direction).
-	// Crisscross: one-tile plays are always fine (count NEW tiles), and they
-	// don't set the direction either - compare with the last play of more
-	// than one tile.
+	// Crisscross: one-tile plays are always fine (count NEW tiles), and use
+	// up the turn's direction - see crisscrossLastDirection.
 	case "mustAlternateDirection":
 		if newTileCount(c) <= 1 {
 			return true
 		}
-		var last *SimTurn
-		for i := len(turns) - 1; i >= 0; i-- {
-			if turns[i].Player == currentPlayer && turns[i].Type == "play" && newTileCountOf(turns[i].Tiles) > 1 {
-				last = &turns[i]
-				break
-			}
-		}
-		if last == nil {
-			return true
-		}
-		return c.detailed.Direction != last.Direction
+		return c.detailed.Direction != crisscrossLastDirection(turns, currentPlayer)
 
 	// Tunnel Vision: "play through" means the candidate's own resulting
 	// word (its FULL tile span, not just the newly-placed ones - a play
@@ -2908,4 +2895,27 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 		}
 	}
 	return filtered, ""
+}
+
+// crisscrossLastDirection is the direction player's last play counts as for
+// Crisscross ("" before one is set). A one-tile play has no direction of its
+// own: it counts as the one that was due, so the next word still switches
+// (2026-12-28; before that one-tile plays were skipped). Before any longer
+// play nothing is due, so it sets nothing. The site's copy is
+// lastPlayDirection in drawbackDisplay.js.
+func crisscrossLastDirection(turns []SimTurn, player int) string {
+	last := ""
+	for _, t := range turns {
+		if t.Player != player || t.Type != "play" {
+			continue
+		}
+		if newTileCountOf(t.Tiles) > 1 {
+			last = t.Direction
+		} else if last == "right" {
+			last = "down"
+		} else if last == "down" {
+			last = "right"
+		}
+	}
+	return last
 }
