@@ -76,6 +76,12 @@ type GenerateMovesRequest struct {
 	// Drawbacks mode needs them all to know whether an exchange is legal.
 	// omitempty/false keeps every other caller's response unchanged.
 	IncludeAllExchanges bool `json:"includeAllExchanges,omitempty"`
+	// CommonWordsOnly drops every play that makes a word outside
+	// common_words.txt (mini_board.go).
+	CommonWordsOnly bool `json:"commonWordsOnly,omitempty"`
+	// TileSet is every tile in the game ("AAB...?"), when it isn't the
+	// standard 100 (the mini daily). Only used to tell when the bag is empty.
+	TileSet string `json:"tileSet,omitempty"`
 }
 
 // Move is a single ranked candidate: a word play, or (when IsExchange is
@@ -371,6 +377,7 @@ func main() {
 	http.HandleFunc("/defense-sim", defenseSimHandler)
 	http.HandleFunc("/board-metrics", boardMetricsHandler)
 	http.HandleFunc("/bot-turn", botTurnHandler)
+	http.HandleFunc("/mini-bot-turn", miniBotTurnHandler)
 	http.HandleFunc("/puzzle-run", puzzleRunHandler)
 	http.HandleFunc("/endgame-run", endgameRunHandler)
 	http.HandleFunc("/game-top-moves", gameTopMovesHandler)
@@ -506,7 +513,8 @@ func generateMovesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if msg := validateMovesRequest(&req); msg != "" {
+	// The one endpoint that also takes smaller boards (mini_board.go).
+	if msg := validateMovesRequestOfSize(&req, validateBoardSize); msg != "" {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
@@ -529,19 +537,30 @@ func generateMovesHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // validateMovesRequest checks a move-generation request's shape (shared by
-// /generate-moves and /bot-turn) and defaults TopN. Returns an error
+// /bot-turn and /game-top-moves) and defaults TopN. Returns an error
 // message for a 400, or "" when the request is fine.
 func validateMovesRequest(req *GenerateMovesRequest) string {
+	return validateMovesRequestOfSize(req, validateFullBoard)
+}
+
+func validateFullBoard(cells [][]string) string {
+	if len(cells) != 15 {
+		return "Board must have 15 rows"
+	}
+	for i := range cells {
+		if len(cells[i]) != 15 {
+			return "Each board row must have 15 columns"
+		}
+	}
+	return ""
+}
+
+func validateMovesRequestOfSize(req *GenerateMovesRequest, checkBoard func([][]string) string) string {
 	if req.Rack == "" {
 		return "Rack is required"
 	}
-	if len(req.Board) != 15 {
-		return "Board must have 15 rows"
-	}
-	for i := range req.Board {
-		if len(req.Board[i]) != 15 {
-			return "Each board row must have 15 columns"
-		}
+	if msg := checkBoard(req.Board); msg != "" {
+		return msg
 	}
 	if req.TopN <= 0 {
 		req.TopN = 10
@@ -567,13 +586,13 @@ func rankMovesForRequest(req GenerateMovesRequest) ([]Move, int, string, error) 
 	}
 
 	// Create and initialize the board with custom premium squares if provided
-	boardLayout := createCustomBoardLayout(req.PremiumSquares)
-	bd := board.MakeBoard(boardLayout)
+	dim := len(req.Board)
+	bd := board.MakeBoard(boardLayoutFor(dim, req.PremiumSquares))
 
 	// Set letters on the board
 	tilesPlayed := 0
-	for row := 0; row < 15; row++ {
-		for col := 0; col < 15; col++ {
+	for row := 0; row < dim; row++ {
+		for col := 0; col < dim; col++ {
 			tile := req.Board[row][col]
 			if tile != "" {
 				if ml, err := alph.Val(tile); err == nil {
@@ -598,7 +617,7 @@ func rankMovesForRequest(req GenerateMovesRequest) ([]Move, int, string, error) 
 	// Bag empty: rank by Quackle's empty-bag equity, no leaves
 	// (empty_bag_equity.go). Worked out from the board, so it doesn't depend
 	// on the caller sending poolSize.
-	emptyBag, opponentRackPoints := emptyBagFromBoard(bd, req.Rack)
+	emptyBag, opponentRackPoints := emptyBagFromTiles(bd, req.Rack, req.TileSet)
 	
 	if logMoveCounts {
 		fmt.Printf("Generated %d moves for rack '%s'\n", len(moves), req.Rack)
@@ -619,6 +638,10 @@ func rankMovesForRequest(req GenerateMovesRequest) ([]Move, int, string, error) 
 	for _, m := range moves {
 		moveStr := m.String()
 		if !strings.Contains(moveStr, "play word:") {
+			continue
+		}
+
+		if req.CommonWordsOnly && !onlyCommonWords(m, bd) {
 			continue
 		}
 

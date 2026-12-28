@@ -220,6 +220,17 @@ If a side has no legal play in an iteration, that side’s move field is `null`.
 
 **Note:** `premiumSquares` is optional. If omitted, uses standard board layout.
 
+### POST `/mini-bot-turn`
+
+The mini daily's weak bot (`mini_board.go`). Takes `board` (odd size, 9x9 to
+15x15), `premiumSquares`, `rack`, `share` (how much of the best score to aim
+for: 0.45 easy, 0.7 harder) and `seed` (same seed, same play). Only makes common
+words (`common_words.txt`). Returns `{ "move": ... }`, or `null` to pass.
+
+`/generate-moves` takes the same board sizes. On a board smaller than 15x15,
+`premiumSquares` is the whole layout. Send `tileSet` (every tile in the game) when it
+isn't the standard 100, and `commonWordsOnly` to leave out uncommon words.
+
 ### POST `/simulate-series`
 
 Plays out one or more complete games between two "static" bots - ones that

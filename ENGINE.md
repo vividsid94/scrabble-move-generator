@@ -66,6 +66,7 @@ switched over, and say what still runs on its own code.
 - Ask Wally / the analysis move list (`/generate-moves`).
 - Ask Wilma quick sim and defense (`champ_sim.go`, `/defense-sim`).
 - Coach's move grades (`coach_grade.go`, `/coach-grade`; asked for by whiffers-api `games/coach.js`).
+- The mini daily's weak bot (`mini_board.go`, `/mini-bot-turn`; called by whiffers-api `mini/bot.js`, which also asks `/generate-moves` for the top common word of each turn).
 - Endgame solver, puzzle hunts (`/puzzle-run`, `/endgame-run`), Inch,
   Drawbacks bots.
 - Tests/tuning: `winny_matchup_test.go`, the sid rule sets and

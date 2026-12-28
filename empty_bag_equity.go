@@ -39,9 +39,15 @@ func emptyBagEquity(score int, leave string, opponentRackPoints int) float64 {
 // unseenTiles is the standard tile set minus the tiles on the board (a blank
 // on the board counts as "?") and the given rack.
 func unseenTiles(bd *board.GameBoard, rack string) string {
+	return unseenFrom(standardTilePool, bd, rack)
+}
+
+// unseenFrom is unseenTiles for a game with its own tile set, on a board of
+// any size (the mini daily, mini_board.go).
+func unseenFrom(tileSet string, bd *board.GameBoard, rack string) string {
 	var onBoard strings.Builder
-	for r := 0; r < boardSize; r++ {
-		for c := 0; c < boardSize; c++ {
+	for r := 0; r < bd.Dim(); r++ {
+		for c := 0; c < bd.Dim(); c++ {
 			ml := bd.GetLetter(r, c)
 			if ml == 0 {
 				continue
@@ -53,7 +59,7 @@ func unseenTiles(bd *board.GameBoard, rack string) string {
 			}
 		}
 	}
-	return removeRackFromPool(removeRackFromPool(standardTilePool, onBoard.String()), strings.ToUpper(rack))
+	return removeRackFromPool(removeRackFromPool(tileSet, onBoard.String()), strings.ToUpper(rack))
 }
 
 // emptyBagFromBoard: with the board and the player's rack, is the bag empty,
@@ -62,7 +68,16 @@ func unseenTiles(bd *board.GameBoard, rack string) string {
 // fewer unseen, the bag is empty and the unseen tiles are the opponent's rack.
 // For endpoints that don't know the bag (or may not be told its size).
 func emptyBagFromBoard(bd *board.GameBoard, rack string) (bool, int) {
-	unseen := unseenTiles(bd, rack)
+	return emptyBagFromTiles(bd, rack, standardTilePool)
+}
+
+// emptyBagFromTiles is emptyBagFromBoard for a game with its own tile set
+// ("" = the standard one).
+func emptyBagFromTiles(bd *board.GameBoard, rack, tileSet string) (bool, int) {
+	if tileSet == "" {
+		tileSet = standardTilePool
+	}
+	unseen := unseenFrom(tileSet, bd, rack)
 	if len([]rune(unseen)) > 7 {
 		return false, 0
 	}
