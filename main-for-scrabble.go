@@ -29,7 +29,7 @@ var localhostOriginRe = regexp.MustCompile(`^http://localhost:\d+$`)
 
 // Our sites, and any subdomain of them (www., staging.) - the same rule as
 // whiffers-api's isAllowedOrigin.
-var siteOriginRe = regexp.MustCompile(`^https://([a-z0-9-]+\.)?(whiffers230|tileturnover)\.com$`)
+var siteOriginRe = regexp.MustCompile(`^https://([a-z0-9-]+\.)?(whiffers\.io|whiffers230\.com|tileturnover\.com)$`)
 
 func setCORSHeaders(w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
