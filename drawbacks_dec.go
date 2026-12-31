@@ -70,6 +70,12 @@ func squareWord(sq, squareRule string, s int) int {
 // start) worth 0 - in every word they're part of. bd is the board before
 // the move. With "" and 0 it's the normal score.
 func customScore(c *scoredCandidate, bd *board.GameBoard, squareRule string, zeroFirst int) int {
+	return customScoreWith(c, bd, squareRule, zeroFirst, false)
+}
+
+// customScoreWith: customScore, with the tiles already on the board worth 0
+// when deadBoard is set (Dead Weight).
+func customScoreWith(c *scoredCandidate, bd *board.GameBoard, squareRule string, zeroFirst int, deadBoard bool) int {
 	newValue := map[rcPos]int{}
 	newCount := 0
 	for _, t := range c.detailed.Tiles {
@@ -98,7 +104,7 @@ func customScore(c *scoredCandidate, bd *board.GameBoard, squareRule string, zer
 				if sq == "DWS" || sq == "TWS" {
 					wordSquares = append(wordSquares, sq)
 				}
-			} else {
+			} else if !deadBoard {
 				sum += tileLetterValue(t)
 			}
 		}
@@ -138,7 +144,7 @@ func addToScore(c scoredCandidate, delta int) scoredCandidate {
 	return c
 }
 
-// rescoreForDecDrawbacks: Bing0, Sandbag and the Budget Shortages change what
+// rescoreForDecDrawbacks: Bing0, Sandbag, Dead Weight and the Budget Shortages change what
 // the holder's plays score. ok is false for any other rule.
 func rescoreForDecDrawbacks(candidates []scoredCandidate, rule DrawbackRule, bd *board.GameBoard, turns []SimTurn, player int) ([]scoredCandidate, bool) {
 	var delta func(c *scoredCandidate) int
@@ -153,6 +159,10 @@ func rescoreForDecDrawbacks(candidates []scoredCandidate, rule DrawbackRule, bd 
 	case "sandbag":
 		left := sandbagLeft(rule, turns, player)
 		delta = func(c *scoredCandidate) int { return customDelta(c, bd, "", left) }
+	case "deadBoardTiles":
+		delta = func(c *scoredCandidate) int {
+			return customScoreWith(c, bd, "", 0, true) - customScore(c, bd, "", 0)
+		}
 	case "budgetSquares":
 		delta = func(c *scoredCandidate) int { return customDelta(c, bd, rule.SquareRule, 0) }
 	default:

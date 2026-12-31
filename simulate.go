@@ -662,6 +662,10 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 			}
 		}
 	}
+	// Scorched Earth's marked squares and Demolition Derby's bombs, per
+	// holder (drawbacks_jan.go).
+	burned := map[int]map[int]bool{1: {}, 2: {}}
+	bombs := map[int]map[int]bool{1: {}, 2: {}}
 	var claustroZones []claustroZone
 	for i, bot := range []BotConfig{player1Bot, player2Bot} {
 		if bot.DrawbackID != nil {
@@ -820,8 +824,22 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 				}
 				extras := drawbackExtras{Opened: opened}
 				rule := def.Rule
-				if rule.Type == "usesLetter" {
+				switch rule.Type {
+				case "usesLetter":
 					rule.Letter = rollLawLetter() // Letter Of The Law: this turn's letter
+				case "burnedSquares":
+					if len(turns) > 0 { // the last turn was the opponent's
+						markEmptySquares(bd, burned[currentPlayer], rule.N)
+					}
+					extras.Blocked = burned[currentPlayer]
+				case "hiddenBombs":
+					markEmptySquares(bd, bombs[currentPlayer], 1)
+				case "foxblock":
+					opponentRack := rack2
+					if currentPlayer == 2 {
+						opponentRack = rack1
+					}
+					extras.Blocked = foxblockSquares(gd, bd, pool+opponentRack)
 				}
 				if def.Rule.Type == "obeyDevil" {
 					if d := devilMove(candidates); d != nil {
@@ -1013,6 +1031,16 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 				turn.WithoutDrawbackScore = withoutDrawbackChosen.detailed.Score
 			}
 		}
+		// Demolition Derby: a play that hits a bomb is blown up - the turn is
+		// an exchange of its tiles, whatever's left in the bag.
+		if hit := bombsHit(chosen, bombs[currentPlayer]); len(hit) > 0 {
+			for _, sq := range hit {
+				delete(bombs[currentPlayer], sq)
+			}
+			turn.DrawbackDebug = "Demolition Derby: " + chosen.detailed.Word + " was blown up"
+			letters := newlyUsedLetters(chosen.detailed.Tiles)
+			chosen = &scoredCandidate{isExchange: true, exchangeTiles: letters, leave: sortLeaveString(removeRackFromPool(currentRack, letters))}
+		}
 		var newRack string
 
 		keptTiles, drawnTiles := currentRack, ""
@@ -1033,12 +1061,19 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 
 			rackAfterRemoval := removeRackFromPool(currentRack, chosen.exchangeTiles)
 			needed := rackSizeFor(currentBot) - len([]rune(rackAfterRemoval))
-			drawn := drawRandomTiles(pool, needed)
-			pool = removeRackFromPool(pool, drawn)
 			// A changed tile goes back to the bag as its original letter.
 			var returned string
 			changedTiles[currentPlayer], returned = takeChanged(changedTiles[currentPlayer], chosen.exchangeTiles)
-			pool = pool + returned
+			// Too few left to swap (a blown-up play): the tiles go in first.
+			tilesIn := len(pool) < len([]rune(chosen.exchangeTiles))
+			if tilesIn {
+				pool = pool + returned
+			}
+			drawn := drawRandomTiles(pool, needed)
+			pool = removeRackFromPool(pool, drawn)
+			if !tilesIn {
+				pool = pool + returned
+			}
 			newRack = sortLeaveString(rackAfterRemoval + drawn)
 			keptTiles, drawnTiles = rackAfterRemoval, drawn
 
@@ -1072,6 +1107,9 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 			boardBeforeLastPlay = bd.Copy()
 			bd.PlayMove(chosen.move)
 			cross_set.UpdateCrossSetsForMove(bd, chosen.move, gd, ld)
+			for _, t := range chosen.detailed.Tiles { // the opponent covers bombs safely
+				delete(bombs[3-currentPlayer], t.Row*15+t.Col)
+			}
 
 			var used []string
 			for _, t := range chosen.detailed.Tiles {

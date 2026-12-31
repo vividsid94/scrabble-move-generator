@@ -81,7 +81,7 @@ type DrawbackRule struct {
 	Letter       string `json:"letter,omitempty"` // letterUseRequiresRackCount
 	MinRackCount int    `json:"minRackCount,omitempty"`
 
-	MinVowels int `json:"minVowels,omitempty"` // vowelGateForScoring
+	MinVowels int `json:"minVowels,omitempty"` // consonantsOnlyBelowVowels
 
 	Types []string `json:"types,omitempty"` // forbiddenSquareTypes: "DWS" | "DLS" | "TWS" | "TLS"
 
@@ -217,9 +217,12 @@ var drawbacks = []DrawbackDef{
 	{ID: 5, Name: "Strength in Numbers", NameSource: "claude",
 		Description: "Can only play an E if you have 3 or more E's on your rack.",
 		Rule:        DrawbackRule{Type: "letterUseRequiresRackCount", Letter: "E", MinRackCount: 3}},
-	{ID: 6, Name: "Well Balanced", NameSource: "friend",
-		Description: "If you do not have at least 3 vowels on your rack, you must exchange or pass.",
-		Rule:        DrawbackRule{Type: "vowelGateForScoring", MinVowels: 3}},
+	{ID: 6, Name: "Vowelitis", NameSource: "friend",
+		// Was Well Balanced (under 3 vowels: exchange or pass) until
+		// 2026-12-31. A blank isn't one of the vowels, but may be played as a
+		// consonant; Y is a consonant.
+		Description: "If you do not have at least 4 vowels on your rack, you can only play consonants.",
+		Rule:        DrawbackRule{Type: "consonantsOnlyBelowVowels", MinVowels: 4}},
 	{ID: 11, Name: "Double Trouble", NameSource: "friend",
 		Description: "Can't play a tile on a DWS or DLS square (the center star is fine).",
 		Rule:        DrawbackRule{Type: "forbiddenSquareTypes", Types: []string{"DWS", "DLS"}, ExemptCenter: true}},
@@ -322,8 +325,8 @@ var drawbacks = []DrawbackDef{
 		Description: "Your play must start on a higher row than your opponent's last play. If it can't, you must exchange or pass.",
 		Rule:        DrawbackRule{Type: "startAboveOpponentLastPlay"}},
 	{ID: 49, Name: "Lonerism", NameSource: "friend",
-		Description: "If you have more than one of the same tile, you can't play any of them. Exchanging is allowed.",
-		Rule:        DrawbackRule{Type: "noDuplicateRackTiles"}},
+		Description: "If you have duplicates on your rack, you can't make a play that scores more than 20.",
+		Rule:        DrawbackRule{Type: "scoreCapWithDuplicates", Value: 20}},
 	{ID: 58, Name: "Megalophobia", NameSource: "friend",
 		Description: "If you have a play that scores 60 or more, you must score 10 or less.",
 		// Judged across the whole candidate list in filterCandidatesByDrawback.
@@ -443,6 +446,19 @@ var drawbacks = []DrawbackDef{
 	{ID: 71, Name: "Sandbag", NameSource: "friend",
 		Description: "The first 10 tiles you play score 0, counted from the start of each word. Your true score is hidden from your opponent until the end of the game.",
 		Rule: DrawbackRule{Type: "sandbag", Value: 10}},
+	// Kevin, 2026-12-31 (drawbacks_jan.go).
+	{ID: 73, Name: "Scorched Earth", NameSource: "friend",
+		Description: "After each of your opponent's turns, 2 empty squares are marked. You can't place tiles on marked squares for the rest of the game. Your opponent can, but doesn't know where they are.",
+		Rule: DrawbackRule{Type: "burnedSquares", N: 2}},
+	{ID: 74, Name: "Demolition Derby", NameSource: "friend",
+		Description: "Each of your turns, a bomb is hidden on a random empty square and stays until it's hit. Place a tile on one and your play is blown up: no points, and its tiles are exchanged. Your opponent can play on bombs safely.",
+		Rule: DrawbackRule{Type: "hiddenBombs"}},
+	{ID: 75, Name: "Dead Weight", NameSource: "claude",
+		Description: "Tiles already on the board are worth 0 to you. Your true score is hidden from your opponent until the end of the game.",
+		Rule: DrawbackRule{Type: "deadBoardTiles"}},
+	{ID: 76, Name: "Foxblock", NameSource: "friend",
+		Description: "Each turn, Wally gets a random rack from the unseen tiles. You can't place tiles on the squares his top play would use.",
+		Rule: DrawbackRule{Type: "foxblock"}},
 	{ID: 103, Name: "Budget Shortage", NameSource: "friend",
 		Description: "All bonus squares are one step weaker for you: doubles become plain squares, triples become doubles.",
 		Rule: DrawbackRule{Type: "budgetSquares", SquareRule: "weaker"}},
@@ -1759,8 +1775,9 @@ func evaluateDrawback(rule DrawbackRule, c *scoredCandidate, preMoveRack string,
 		}
 		return countRune(preMoveRack, []rune(rule.Letter)[0]) >= rule.MinRackCount
 
-	case "vowelGateForScoring":
-		return countVowels(preMoveRack) >= rule.MinVowels
+	// Vowelitis: short of vowels, only consonants may be placed.
+	case "consonantsOnlyBelowVowels":
+		return countVowels(preMoveRack) >= rule.MinVowels || vowelsPlaced(c.detailed.Tiles) == 0
 
 	case "forbiddenSquareTypes":
 		for _, t := range c.detailed.Tiles {
@@ -2046,15 +2063,10 @@ func evaluateDrawback(rule DrawbackRule, c *scoredCandidate, preMoveRack string,
 		}
 		return true
 
-	// Lonerism: a letter held more than once (two blanks count) can't be
-	// played.
-	case "noDuplicateRackTiles":
-		for _, letter := range newlyUsedLetters(c.detailed.Tiles) {
-			if strings.Count(preMoveRack, string(letter)) > 1 {
-				return false
-			}
-		}
-		return true
+	// Lonerism: with any tile held more than once (two blanks count), plays
+	// are capped.
+	case "scoreCapWithDuplicates":
+		return !hasDuplicates(preMoveRack) || float64(c.detailed.Score) <= rule.Value
 
 	// Copy Cat: every rack copy of each letter the opponent placed on their
 	// immediately preceding turn (a blank counts as "?") has to be used.
@@ -2788,6 +2800,18 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 			return append(qualifying, exchanges...), ""
 		}
 		return exchanges, ""
+	}
+
+	// Scorched Earth, Foxblock: no new tile on the squares the caller worked
+	// out (drawbacks_jan.go, or whiffers-api).
+	if rule.Type == "burnedSquares" || rule.Type == "foxblock" {
+		kept := make([]scoredCandidate, 0, len(candidates))
+		for _, c := range candidates {
+			if c.isExchange || !placesOnSquares(c.detailed.Tiles, extras.Blocked) {
+				kept = append(kept, c)
+			}
+		}
+		return kept, fmt.Sprintf("%d squares off-limits", len(extras.Blocked))
 	}
 
 	// Shifting Sands: this turn, a share (rule.Value, 0.2) of the empty
