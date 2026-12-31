@@ -120,13 +120,27 @@ func TestRavenousAndLetterOfTheLaw(t *testing.T) {
 	}
 }
 
-func TestLackOfFocusTurns(t *testing.T) {
-	if lackOfFocusBites(nil, 1) {
-		t.Fatal("1st turn is odd")
-	}
-	turns := []SimTurn{{Player: 1, Type: "pass"}, {Player: 2, Type: "pass"}}
-	if !lackOfFocusBites(turns, 1) {
-		t.Fatal("2nd turn is even")
+func TestLackOfFocusTwiceInARow(t *testing.T) {
+	play := func(player, score int) SimTurn { return SimTurn{Player: player, Type: "play", Score: score} }
+	rest := SimTurn{Player: 1, Type: "exchange"}
+	gifted := play(1, 40)
+	gifted.GiftBonus = 20
+	for _, c := range []struct {
+		turns []SimTurn
+		want  bool
+	}{
+		{nil, false},
+		{[]SimTurn{play(1, 26)}, true},
+		{[]SimTurn{play(1, 25)}, false},
+		{[]SimTurn{play(1, 26), play(2, 10)}, true},
+		{[]SimTurn{play(2, 80)}, false},
+		{[]SimTurn{play(1, 60), rest, rest}, true}, // exchanging doesn't reset it
+		{[]SimTurn{play(1, 60), play(1, 12)}, false},
+		{[]SimTurn{gifted}, false},
+	} {
+		if got := lackOfFocusBites(c.turns, 1, 25); got != c.want {
+			t.Errorf("%+v: %v", c.turns, got)
+		}
 	}
 }
 

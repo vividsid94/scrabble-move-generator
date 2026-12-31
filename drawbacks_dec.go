@@ -227,10 +227,16 @@ func rollLawLetter() string {
 	return string(rune('A' + rand.Intn(26)))
 }
 
-// lackOfFocusBites: Lack of Focus caps the holder's even-numbered turns
-// (their own 2nd, 4th...).
-func lackOfFocusBites(turns []SimTurn, player int) bool {
-	return (ownTurnCount(turns, player)+1)%2 == 0
+// lackOfFocusBites: Lack of Focus caps the holder's next play after one that
+// scored over limit. Exchanges and passes in between change nothing. An
+// opponent's Divine Gift isn't counted: the holder can't see it.
+func lackOfFocusBites(turns []SimTurn, player int, limit float64) bool {
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Player == player && turns[i].Type == "play" {
+			return float64(turns[i].Score-turns[i].GiftBonus) > limit
+		}
+	}
+	return false
 }
 
 // rollMarkedSquares (Blast Door): n random squares, never the centre.

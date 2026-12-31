@@ -504,6 +504,8 @@ type SimTurn struct {
 	// filterCandidatesByDrawback's own comment). Empty for every other
 	// drawback, and for every turn with no drawback active at all.
 	DrawbackDebug string `json:"drawbackDebug,omitempty"`
+	// GiftBonus: the part of Score that came from the opponent's Divine Gift.
+	GiftBonus int `json:"giftBonus,omitempty"`
 	// PoolAfterMove is however many tiles are left in the bag once this
 	// turn's own move AND its replacement draw are both done - always
 	// populated (not gated on any drawback), so a pool-parity-style rule
@@ -645,7 +647,7 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 	var boardBeforeLastPlay *board.GameBoard
 	// Devil On Your Shoulder: each holder's turns left until they must obey
 	// (0 = this turn), set from the rule's cycle on first use. Same count as
-	// whiffers-api's devilTurnsLeft: -1 a turn, +cycle for obeying.
+	// whiffers-api's devilTurnsLeft: -1 a play, +cycle for obeying.
 	devilLeft := map[int]int{}
 	devilCycle := 4
 	endReason := ""
@@ -1095,7 +1097,8 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 				oppBot = player2Bot
 			}
 			if oppBot.DrawbackID != nil && holdsGift(*oppBot.DrawbackID) {
-				turn.Score += giftBonus(chosen, bd)
+				turn.GiftBonus = giftBonus(chosen, bd)
+				turn.Score += turn.GiftBonus
 			}
 			turn.Position = chosen.detailed.StartPosition
 			turn.Direction = chosen.detailed.Direction
@@ -1149,9 +1152,9 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 		turn.SevenLetterOpennessAfter = sevenLetterOpenness(bd)
 		turn.HotspotLoadAfter = hotspotLoad(bd)
 		turns = append(turns, turn)
-		if devilThisTurn != nil {
+		if devilThisTurn != nil && turn.Type == "play" { // exchanges and passes don't count
 			left := devilLeft[currentPlayer] - 1
-			if chosen != nil && sameCandidate(chosen, devilThisTurn) {
+			if sameCandidate(chosen, devilThisTurn) {
 				left += devilCycle
 			}
 			devilLeft[currentPlayer] = max(0, left)

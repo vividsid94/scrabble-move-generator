@@ -376,7 +376,7 @@ var drawbacks = []DrawbackDef{
 		// a play really earns, so judging and the bot's pick use it.
 		Rule: DrawbackRule{Type: "vowelPenalty", Value: 5}},
 	{ID: 57, Name: "Devil On Your Shoulder", NameSource: "friend",
-		Description: "Every turn a devil suggests a terrible move (your worst legal play). You must obey it every 4 turns. Obeying sooner adds 4 to the count.",
+		Description: "Every turn a devil suggests a terrible move (your worst legal play). You must obey it every 4 turns. Obeying sooner adds 4 to the count. Exchanging/passing is always allowed and does not affect the counter.",
 		// The devil's move is the lowest-equity word play (devilMove). The
 		// caller works out whether this is a must-obey turn from the game
 		// so far (drawbackExtras.MustObeyDevil); Value is the cycle length.
@@ -426,23 +426,23 @@ var drawbacks = []DrawbackDef{
 		Description: "If you can play the word EAT, you must. Any play that forms the 3-letter word EAT counts, using a blank if needed. EATS, ATE, SEAT and the like don't count.",
 		Rule: DrawbackRule{Type: "formsWord", Letters: "EAT", Forcing: true}},
 	{ID: 66, Name: "Lack of Focus", NameSource: "friend",
-		Description: "You can only score more than 25 points on your odd-numbered turns.",
-		Rule: DrawbackRule{Type: "scoreCapOnEvenTurns", Value: 25}},
+		Description: "You can't score more than 25 twice in a row. Exchanging/passing does not reset the count.",
+		Rule: DrawbackRule{Type: "noBigScoreTwice", Value: 25}},
 	{ID: 67, Name: "Letter Of The Law", NameSource: "friend",
 		Description: "Every turn you are given a random letter A-Z. If you can make any word using that letter, including playing through tiles already on the board, you must. Blanks count.",
 		// Letter: rolled each turn (the caller's roll, or rollLawLetter).
 		Rule: DrawbackRule{Type: "usesLetter", Forcing: true}},
 	{ID: 68, Name: "Chromophobia", NameSource: "friend",
-		Description: "At the end of the game, lose 10 points for every bonus square still uncovered.",
-		Rule: DrawbackRule{Type: "uncoveredBonusPenalty", Value: 10}},
+		Description: "At the end of the game, lose 5 points for every bonus square still uncovered.",
+		Rule: DrawbackRule{Type: "uncoveredBonusPenalty", Value: 5}},
 	{ID: 69, Name: "Divine Gift", NameSource: "friend",
 		Description: "Your opponent's bonus squares are upgraded (double letter to triple, triple letter to 4x, double word to triple, triple word to 4x). They don't know, and their true score is hidden from them until the end of the game.",
 		// Changes the OPPONENT's scores (holdsGift / giftBonus), so it
 		// forbids nothing for the holder.
 		Rule: DrawbackRule{Type: "giftSquares"}},
 	{ID: 70, Name: "Blast Door", NameSource: "friend",
-		Description: "8 random squares are marked. For every one still uncovered at the end of the game, lose 50 points.",
-		Rule: DrawbackRule{Type: "uncoveredMarkedPenalty", Value: 50, N: 8}},
+		Description: "10 random squares are marked. For every one still uncovered at the end of the game, lose 25 points.",
+		Rule: DrawbackRule{Type: "uncoveredMarkedPenalty", Value: 25, N: 10}},
 	{ID: 71, Name: "Sandbag", NameSource: "friend",
 		Description: "The first 10 tiles you play score 0, counted from the start of each word. Your true score is hidden from your opponent until the end of the game.",
 		Rule: DrawbackRule{Type: "sandbag", Value: 10}},
@@ -2588,10 +2588,10 @@ func filterPlaysByDrawback(candidates []scoredCandidate, rule DrawbackRule, preM
 		return rescored, ""
 	}
 
-	// Lack of Focus: on the holder's even-numbered turns, plays score Value
-	// or less (exchanges stay in).
-	if rule.Type == "scoreCapOnEvenTurns" {
-		if !lackOfFocusBites(turns, currentPlayer) {
+	// Lack of Focus: after a play over Value, the next one scores Value or
+	// less (exchanges stay in).
+	if rule.Type == "noBigScoreTwice" {
+		if !lackOfFocusBites(turns, currentPlayer, rule.Value) {
 			return candidates, ""
 		}
 		kept := make([]scoredCandidate, 0, len(candidates))
