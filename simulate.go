@@ -651,9 +651,8 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 	endReason := ""
 	lossPlayer, lossReason := 0, ""
 
-	// Minefield: each holder's 3x3 zone, rolled once per game. It
-	// applies to BOTH players - whoever places a tile inside loses - but only
-	// its holder knows where it is.
+	// Minefield (claustroZones below): each holder's 3x3 zone, rolled once
+	// per game. The holder loses when either player places a tile inside.
 	// Blast Door: each holder's marked squares, rolled once per game.
 	markedSquares := map[int][][2]int{}
 	for i, bot := range []BotConfig{player1Bot, player2Bot} {
@@ -842,9 +841,9 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 			}
 		}
 
-		// Minefield is invisible to both players, its holder included
-		// (Kevin, 2026-12-18), so a bot doesn't steer around any zone.
-		var ownZones []claustroZone
+		// Minefield: a bot never plays in its own zone (Kevin, 2026-12-31).
+		// The other player's zone is hidden from it.
+		ownZones := zonesHeldBy(claustroZones, currentPlayer)
 		if len(ownZones) > 0 {
 			safe := make([]scoredCandidate, 0, len(candidates))
 			for _, c := range candidates {
@@ -852,9 +851,7 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 					safe = append(safe, c)
 				}
 			}
-			if len(safe) > 0 {
-				candidates = safe
-			}
+			candidates = safe
 		}
 
 		// Stable sort: candidates were appended word-plays-first, so on an
@@ -1157,19 +1154,13 @@ func simulateOneGame(gd *kwg.KWG, player1Bot, player2Bot BotConfig) SimGameResul
 		// spot. Both players are checked - some rules trigger on the
 		// opponent's move or on the turn count, not just on your own move.
 		gameEnding := (len(newRack) == 0 && len(pool) == 0) || consecutiveScoreless >= 6
-		var myZones []claustroZone
-		for _, z := range claustroZones {
-			if z.Holder == currentPlayer {
-				myZones = append(myZones, z)
-			}
-		}
-		if turn.Type == "play" && placesInZone(turn.Tiles, myZones) {
-			lossPlayer, lossReason = currentPlayer, "Minefield: played inside the zone"
-		}
 		// If BOTH players break theirs at once, the losses cancel out: the
 		// game ends here and is scored normally ("bothDrawbackLoss").
 		if lossPlayer == 0 {
 			holders, reasons := brokenLoseRules(player1Bot, player2Bot, []int{currentPlayer, 3 - currentPlayer}, func(rule DrawbackRule, holder int) (bool, string) {
+				if rule.Type == "loseIfPlayInZone" {
+					return turn.Type == "play" && placesInZone(turn.Tiles, zonesHeldBy(claustroZones, holder)), "a tile was placed in the zone"
+				}
 				return drawbackLossAfterTurn(rule, turn, poolSizeAtTurnStart, turns, holder, gameEnding)
 			})
 			if len(holders) == 1 {

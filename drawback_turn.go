@@ -57,7 +57,7 @@ type DrawbackMovesRequest struct {
 	// scoring (Divine Gift: each move's giftBonus).
 	OpponentDrawbackID int `json:"opponentDrawbackId,omitempty"`
 	// ForBot: pick like a bot - avoid moves that break its own lose rule,
-	// and its own Minefield zones, when it has a safe option. A human is
+	// when it has a safe option, and never play in its own Minefield zones. A human is
 	// never stopped from making a losing move (the client warns instead).
 	ForBot bool           `json:"forBot,omitempty"`
 	Zones  []claustroZone `json:"zones,omitempty"` // the player's own Minefield zones
@@ -366,7 +366,8 @@ func judgeDrawbackTurn(req DrawbackMovesRequest) (*DrawbackMovesResponse, error)
 		allowed = botObeysDevil(allowed)
 	}
 
-	// A bot also keeps out of its own Minefield zones when it can.
+	// A bot never plays in its own Minefield zones: it would lose on the
+	// spot, so it passes if there's nothing else.
 	if req.ForBot && len(req.Zones) > 0 {
 		safe := make([]scoredCandidate, 0, len(allowed))
 		for _, c := range allowed {
@@ -374,9 +375,7 @@ func judgeDrawbackTurn(req DrawbackMovesRequest) (*DrawbackMovesResponse, error)
 				safe = append(safe, c)
 			}
 		}
-		if len(safe) > 0 {
-			allowed = safe
-		}
+		allowed = safe
 	}
 
 	sort.SliceStable(allowed, func(i, j int) bool { return allowed[i].total > allowed[j].total })
