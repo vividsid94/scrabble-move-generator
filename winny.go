@@ -2,8 +2,8 @@ package main
 
 // Winny: the defense bot (whiffers FILM_ROOM_PLAN.md). Each turn she takes
 // Wally's best few moves, sims what the opponent would score in reply to
-// each (the same sims as Ask Wilma (defense) / bulk-move-gen: a random
-// opponent rack from the unseen tiles, the opponent plays its best static
+// each (a random opponent
+// rack from the unseen tiles, the opponent plays its best static
 // move), and plays the move that gives the least away - within a cap on
 // how much score + leave she'll sacrifice for it. With the bag empty she
 // runs the endgame solver (Wally never does: he keeps Quackle's static
@@ -431,116 +431,4 @@ func winnyMoveHandler(w http.ResponseWriter, r *http.Request) {
 	resp.ElapsedMs = time.Since(start).Milliseconds()
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(resp)
-}
-
-// --- /defense-sim: Ask Wilma (defense) ----------------------------------------
-//
-// One request sims every move on the list (the board after each one) against
-// the same opponent racks and returns running tallies; the page asks again
-// for more until it has enough, so a whole run is a handful of requests.
-
-type DefenseSimPosition struct {
-	Board [][]string `json:"board"` // the board after the move
-	Used  int        `json:"used"`  // tiles the move takes from the rack (0 for an exchange)
-	Leave string     `json:"leave"` // the mover's rack after the move
-}
-
-type DefenseSimRequest struct {
-	Positions []DefenseSimPosition `json:"positions"`
-	// Unseen: the bag plus the opponent's rack, as seen by the mover.
-	Unseen  string `json:"unseen"`
-	Sims    int    `json:"sims"`
-	Lexicon string `json:"lexicon,omitempty"`
-}
-
-type DefenseSimResponse struct {
-	Positions []defenseTally `json:"positions"`
-	ElapsedMs int64          `json:"elapsedMs"`
-	Lexicon   string         `json:"lexicon,omitempty"`
-}
-
-const (
-	defenseSimDefault      = 200
-	defenseSimMax          = 500
-	defenseSimMaxPositions = 15
-)
-
-var defenseSlot = make(chan struct{}, 1)
-
-func defenseSimHandler(w http.ResponseWriter, r *http.Request) {
-	setCORSHeaders(w, r)
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req DefenseSimRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
-		return
-	}
-	if len(req.Positions) == 0 || len(req.Positions) > defenseSimMaxPositions {
-		http.Error(w, "Send 1-15 positions", http.StatusBadRequest)
-		return
-	}
-	unseen := []rune(strings.ToUpper(strings.ReplaceAll(req.Unseen, " ", "")))
-	if len(unseen) == 0 {
-		http.Error(w, "Nothing unseen to deal from", http.StatusBadRequest)
-		return
-	}
-	sims := req.Sims
-	if sims <= 0 {
-		sims = defenseSimDefault
-	}
-	sims = min(sims, defenseSimMax)
-	gd, lexiconName, err := resolveLexicon(req.Lexicon)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	bagNow := max(len(unseen)-7, 0)
-	positions := make([]defensePosition, len(req.Positions))
-	for i, p := range req.Positions {
-		if len(p.Board) != 15 {
-			http.Error(w, "Each board must have 15 rows", http.StatusBadRequest)
-			return
-		}
-		bd := board.MakeBoard(board.CrosswordGameBoard)
-		tilesPlayed := 0
-		for row := 0; row < 15; row++ {
-			if len(p.Board[row]) != 15 {
-				http.Error(w, "Each board row must have 15 columns", http.StatusBadRequest)
-				return
-			}
-			for col := 0; col < 15; col++ {
-				if tile := p.Board[row][col]; tile != "" {
-					if ml, err := alph.Val(tile); err == nil {
-						bd.SetLetter(row, col, ml)
-						tilesPlayed++
-					}
-				}
-			}
-		}
-		bd.TestSetTilesPlayed(tilesPlayed)
-		cross_set.GenAllCrossSets(bd, gd, ld)
-		bd.UpdateAllAnchors()
-		positions[i] = defensePosition{bd: bd, replyBag: max(bagNow-p.Used, 0), myPoints: rackPointValue(strings.ToUpper(p.Leave))}
-	}
-
-	select {
-	case defenseSlot <- struct{}{}:
-		defer func() { <-defenseSlot }()
-	case <-time.After(20 * time.Second):
-		http.Error(w, "Wilma is busy - try again in a few seconds", http.StatusServiceUnavailable)
-		return
-	case <-r.Context().Done():
-		return
-	}
-	start := time.Now()
-	tallies := defenseSims(gd, positions, unseen, sims, rand.New(rand.NewSource(time.Now().UnixNano())))
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(DefenseSimResponse{Positions: tallies, ElapsedMs: time.Since(start).Milliseconds(), Lexicon: lexiconName})
 }

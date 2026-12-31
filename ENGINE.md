@@ -64,7 +64,7 @@ switched over, and say what still runs on its own code.
 - Wally as an opponent, and the static bots/personas (Rookie, Pro,
   All-Star, Diana...): the bot-turn code and `persona.go`.
 - Ask Wally / the analysis move list (`/generate-moves`).
-- Ask Wilma quick sim and defense (`champ_sim.go`, `/defense-sim`).
+- Analysis: the sim (`analyze.go`, on `champ_sim.go`'s playouts) and Worst case (`worst_case.go`).
 - Coach's move grades (`coach_grade.go`, `/coach-grade`; asked for by whiffers-api `games/coach.js`).
 - The mini daily's weak bot (`mini_board.go`, `/mini-bot-turn`; called by whiffers-api `mini/bot.js`, which also asks `/generate-moves` for the top common word of each turn).
 - Endgame solver, puzzle hunts (`/puzzle-run`, `/endgame-run`), Inch,

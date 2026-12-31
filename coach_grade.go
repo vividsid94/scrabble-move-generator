@@ -4,7 +4,7 @@ package main
 // did the move you played give up against the best one? whiffers-api calls
 // this when you submit a move in a Coach game, before the move is final.
 //
-// It uses the same playouts as Ask Wilma (champ_sim.go), with three changes
+// It uses the same playouts as Analysis (champ_sim.go), with three changes
 // that suit comparing one move against the rest:
 //
 //   - Shared deals. Playout number i deals every candidate the same random
@@ -22,7 +22,7 @@ package main
 // the full run. A mistake always gets it, because Why (what the better move
 // does differently) feeds what Wally says (whiffers-api games/coachTalk.js).
 //
-// Unlike /champ-moves, a few can run at once: see coachSlots.
+// Unlike /analyze, a few can run at once: see coachSlots.
 
 import (
 	"context"
@@ -57,7 +57,7 @@ const (
 
 // coachSlots: up to coachMaxAtOnce grades at a time; the rest queue for up
 // to coachSlotWait, then get a 503 (the game carries on without a grade).
-// Together they share half the cores, like a single Ask Wilma.
+// Together they share half the cores, like a single Analysis sim.
 var (
 	coachSlots  = make(chan struct{}, coachMaxAtOnce)
 	coachActive atomic.Int32

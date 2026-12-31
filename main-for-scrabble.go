@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/domino14/word-golib/kwg"
 	"github.com/domino14/word-golib/tilemapping"
@@ -151,16 +150,6 @@ type AnagramSearchResponse struct {
 	Lexicon   string   `json:"lexicon"`
 }
 
-type BulkMoveGenRequest struct {
-	Board              [][]string      `json:"board"`                        // 15x15 board as strings
-	TilePool           string          `json:"tilePool"`                     // Available tiles (e.g., "AABCDEFG..."); "?" = blank
-	PremiumSquares     []PremiumSquare `json:"premiumSquares,omitempty"`     // Optional custom premium squares
-	Iterations         int             `json:"iterations,omitempty"`         // Number of iterations (default 1000)
-	IncludeMoveDetails bool            `json:"includeMoveDetails,omitempty"` // When true, include per-iteration move details
-	OurLeave           string          `json:"ourLeave,omitempty"`           // Optional fixed tiles for ourReply rack (rest drawn randomly)
-	Lexicon            string          `json:"lexicon,omitempty"`
-}
-
 // MoveTile describes one square in a played word (new tiles and play-throughs).
 type MoveTile struct {
 	Row     int    `json:"row"`
@@ -187,21 +176,6 @@ type DetailedMove struct {
 	// rack and ends the game right then. omitempty keeps every other
 	// endpoint's response byte-identical to before this field existed.
 	IsOutplay bool `json:"isOutplay,omitempty"`
-}
-
-type BulkIterationDetail struct {
-	OpponentMove *DetailedMove `json:"opponentMove"`
-	OurReply     *DetailedMove `json:"ourReply"`
-}
-
-type BulkMoveGenResponse struct {
-	Iterations       int                   `json:"iterations"`
-	AverageScore     float64               `json:"averageScore"`
-	BingoPercent     float64               `json:"bingoPercent"`
-	TotalBingos      int                   `json:"totalBingos"`
-	TotalScore       int                   `json:"totalScore"`
-	Lexicon          string                `json:"lexicon"`
-	IterationDetails []BulkIterationDetail `json:"iterationDetails,omitempty"`
 }
 
 type ValidateWordsRequest struct {
@@ -366,15 +340,14 @@ func main() {
 	http.HandleFunc("/validate-words", validateWordsHandler)
 	http.HandleFunc("/find-subanagrams", findSubanagramsHandler)
 	http.HandleFunc("/find-anagrams", findAnagramsHandler)
-	http.HandleFunc("/bulk-move-gen", bulkMoveGenHandler)
 	http.HandleFunc("/solve-endgame", solveEndgameHandler)
 	http.HandleFunc("/solve-endgame-exact", solveEndgameExactHandler)
 	http.HandleFunc("/solve-endgame-explain", solveEndgameExplainHandler)
 	http.HandleFunc("/simulate-series", simulateSeriesHandler)
-	http.HandleFunc("/champ-moves", champMovesHandler)
+	http.HandleFunc("/analyze", analyzeHandler)
+	http.HandleFunc("/worst-case", worstCaseHandler)
 	http.HandleFunc("/coach-grade", coachGradeHandler)
 	http.HandleFunc("/winny-move", winnyMoveHandler)
-	http.HandleFunc("/defense-sim", defenseSimHandler)
 	http.HandleFunc("/board-metrics", boardMetricsHandler)
 	http.HandleFunc("/bot-turn", botTurnHandler)
 	http.HandleFunc("/mini-bot-turn", miniBotTurnHandler)
@@ -1150,297 +1123,6 @@ func findAnagramsHandler(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-// pickBestCandidate scans rawMoves for word plays and, when poolForExchange
-// has >= 7 tiles, also considers exchanging (via allExchangeCandidates),
-// returning whichever single option scores highest by score+leaveValue -
-// same candidate-list-then-sort approach as simulateOneGame's per-turn
-// logic (and reuses its scoredCandidate type directly), just narrowed to
-// only the winner since bulk-move-gen only ever needs rank 1. Leave values
-// are recomputed from toDetailedMove's tiles rather than trusting
-// Move.Leave().UserVisible's blank/casing convention - same rationale as
-// simulate.go's header comment and generateMovesHandler's word-play
-// scoring. poolForExchange must already exclude currentRack (the bag
-// remaining, not counting the rack being chosen for) - same semantics as
-// simulateOneGame's own pool variable at its canExchange check. Returns nil
-// if rawMoves has no word plays and no exchange is available.
-func pickBestCandidate(rawMoves []*macondomove.Move, bd *board.GameBoard, alph *tilemapping.TileMapping, currentRack string, poolForExchange string) *scoredCandidate {
-	var best *scoredCandidate
-	// Bag empty: Quackle's empty-bag equity, no leaves (empty_bag_equity.go).
-	emptyBag := len(poolForExchange) == 0
-	opponentRackPoints := 0
-	if emptyBag {
-		_, opponentRackPoints = emptyBagFromBoard(bd, currentRack)
-	}
-
-	for _, m := range rawMoves {
-		if !strings.Contains(m.String(), "play word:") {
-			continue
-		}
-		detailed := toDetailedMove(m, bd, alph)
-
-		var used []string
-		for _, t := range detailed.Tiles {
-			if t.IsNew {
-				if t.IsBlank {
-					used = append(used, "?")
-				} else {
-					used = append(used, t.Letter)
-				}
-			}
-		}
-		leave := sortLeaveString(removeRackFromPool(currentRack, strings.Join(used, "")))
-		total := float64(detailed.Score) + getLeaveValue(leave)
-		if emptyBag {
-			total = emptyBagEquity(detailed.Score, leave, opponentRackPoints)
-		}
-
-		if best == nil || total > best.total {
-			best = &scoredCandidate{move: m, detailed: detailed, leave: leave, total: total}
-		}
-	}
-
-	if len(poolForExchange) >= 7 {
-		for _, ex := range allExchangeCandidates(currentRack) {
-			exCopy := ex
-			if best == nil || exCopy.total > best.total {
-				best = &exCopy
-			}
-		}
-	}
-
-	return best
-}
-
-// detailedMoveForExchange builds the client-facing DetailedMove shape for a
-// chosen exchange candidate - mirrors generateMovesHandler's exchange Move
-// construction (word/direction/startPosition conventions, tiles via
-// exchangeTilesToMoveTiles) so exchange entries look the same whether they
-// came from /generate-moves or /bulk-move-gen.
-func detailedMoveForExchange(exchangeTiles string) *DetailedMove {
-	return &DetailedMove{
-		Word:          "Exchange " + exchangeTiles,
-		Score:         0,
-		Direction:     "exchange",
-		StartPosition: "Exchange",
-		Tiles:         exchangeTilesToMoveTiles(exchangeTiles),
-		IsExchange:    true,
-	}
-}
-
-func bulkMoveGenHandler(w http.ResponseWriter, r *http.Request) {
-	setCORSHeaders(w, r)
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	var req BulkMoveGenRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
-		return
-	}
-
-	if req.TilePool == "" {
-		http.Error(w, "TilePool is required", http.StatusBadRequest)
-		return
-	}
-
-	if len(req.Board) != 15 {
-		http.Error(w, "Board must have 15 rows", http.StatusBadRequest)
-		return
-	}
-	for i := range req.Board {
-		if len(req.Board[i]) != 15 {
-			http.Error(w, "Each board row must have 15 columns", http.StatusBadRequest)
-			return
-		}
-	}
-
-	if req.Iterations <= 0 {
-		req.Iterations = 1000
-	}
-
-	gd, lexiconName, err := resolveLexicon(req.Lexicon)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	// Convert tile pool to uppercase and remove spaces
-	tilePool := strings.ToUpper(strings.ReplaceAll(req.TilePool, " ", ""))
-	ourLeave := strings.ToUpper(strings.ReplaceAll(req.OurLeave, " ", ""))
-	// Preserve blank encoding: ToUpper leaves '?' alone.
-
-	// Create and initialize the board with custom premium squares if provided
-	boardLayout := createCustomBoardLayout(req.PremiumSquares)
-	baseBd := board.MakeBoard(boardLayout)
-
-	// Set letters on the board
-	tilesPlayed := 0
-	for row := 0; row < 15; row++ {
-		for col := 0; col < 15; col++ {
-			tile := req.Board[row][col]
-			if tile != "" {
-				if ml, err := alph.Val(tile); err == nil {
-					baseBd.SetLetter(row, col, ml)
-					tilesPlayed++
-				}
-			}
-		}
-	}
-
-	// Manually set the tiles played count since SetLetter doesn't do this
-	baseBd.TestSetTilesPlayed(tilesPlayed)
-
-	// Generate cross-sets for the board
-	cross_set.GenAllCrossSets(baseBd, gd, ld)
-	baseBd.UpdateAllAnchors()
-
-	// Initialize random seed
-	rand.Seed(time.Now().UnixNano())
-
-	totalScore := 0
-	totalBingos := 0
-	var iterationDetails []BulkIterationDetail
-
-	fmt.Printf("Starting bulk move generation with %d iterations (includeMoveDetails=%v)...\n",
-		req.Iterations, req.IncludeMoveDetails)
-
-	if req.IncludeMoveDetails {
-		// Two-ply path: opponent's best reply on the given board, then our best reply after.
-		// Aggregates are taken from our reply. Details are returned for both plays.
-		iterationDetails = make([]BulkIterationDetail, 0, req.Iterations)
-
-		for i := 0; i < req.Iterations; i++ {
-			var opponentDetail *DetailedMove
-			var ourDetail *DetailedMove
-
-			opponentRackStr, opponentRack := generateRandomRack(tilePool, 7, alph)
-			if opponentRack == nil {
-				iterationDetails = append(iterationDetails, BulkIterationDetail{})
-				continue
-			}
-
-			// Bag remaining excluding the opponent's own rack - same
-			// semantics simulateOneGame uses for its canExchange check, and
-			// what's actually left over for our own rack draw either way.
-			remainingPool := removeRackFromPool(tilePool, opponentRackStr)
-
-			opponentGen := movegen.NewGordonGenerator(gd, baseBd, ld)
-			opponentRawMoves := opponentGen.GenAll(opponentRack, false)
-			opponentChosen := pickBestCandidate(opponentRawMoves, baseBd, alph, opponentRackStr, remainingPool)
-			if opponentChosen == nil {
-				iterationDetails = append(iterationDetails, BulkIterationDetail{})
-				continue
-			}
-
-			iterBd := baseBd.Copy()
-			if opponentChosen.isExchange {
-				opponentDetail = detailedMoveForExchange(opponentChosen.exchangeTiles)
-				// No board mutation - exchanging doesn't touch the board.
-			} else {
-				opponentDetail = opponentChosen.detailed
-				iterBd.PlayMove(opponentChosen.move)
-				cross_set.UpdateCrossSetsForMove(iterBd, opponentChosen.move, gd, ld)
-			}
-
-			var ourRackStr string
-			var ourRack *tilemapping.Rack
-			if ourLeave != "" {
-				ourRackStr, ourRack = generateRackWithFixedLeave(remainingPool, ourLeave, 7, alph)
-			} else {
-				ourRackStr, ourRack = generateRandomRack(remainingPool, 7, alph)
-			}
-			if ourRack == nil {
-				iterationDetails = append(iterationDetails, BulkIterationDetail{
-					OpponentMove: opponentDetail,
-				})
-				continue
-			}
-
-			// Bag remaining excluding both racks - our own canExchange check.
-			poolAfterBoth := removeRackFromPool(remainingPool, ourRackStr)
-
-			ourGen := movegen.NewGordonGenerator(gd, iterBd, ld)
-			ourRawMoves := ourGen.GenAll(ourRack, false)
-			ourChosen := pickBestCandidate(ourRawMoves, iterBd, alph, ourRackStr, poolAfterBoth)
-			if ourChosen != nil {
-				if ourChosen.isExchange {
-					ourDetail = detailedMoveForExchange(ourChosen.exchangeTiles)
-					// Exchanges score 0 and aren't a bingo - nothing to add.
-				} else {
-					totalScore += ourChosen.detailed.Score
-					if ourChosen.move.BingoPlayed() {
-						totalBingos++
-					}
-					ourDetail = ourChosen.detailed
-				}
-			}
-
-			iterationDetails = append(iterationDetails, BulkIterationDetail{
-				OpponentMove: opponentDetail,
-				OurReply:     ourDetail,
-			})
-
-			if (i+1)%100 == 0 {
-				fmt.Printf("Completed %d/%d iterations...\n", i+1, req.Iterations)
-			}
-		}
-	} else {
-		// Aggregate-only path: preserve the existing single-rack top-move behavior
-		// so callers requesting thousands of iterations are unaffected.
-		for i := 0; i < req.Iterations; i++ {
-			rackStr, rack := generateRandomRack(tilePool, 7, alph)
-			if rack == nil {
-				continue
-			}
-
-			// Bag remaining excluding this rack - same canExchange semantics
-			// as the two-ply path and simulateOneGame.
-			poolForExchange := removeRackFromPool(tilePool, rackStr)
-
-			generator := movegen.NewGordonGenerator(gd, baseBd, ld)
-			rawMoves := generator.GenAll(rack, false)
-			chosen := pickBestCandidate(rawMoves, baseBd, alph, rackStr, poolForExchange)
-
-			if chosen != nil && !chosen.isExchange {
-				totalScore += chosen.detailed.Score // raw points - the selection criterion changed, the aggregate metric didn't
-				if len(strings.TrimSpace(chosen.leave)) <= 1 {
-					totalBingos++
-				}
-			}
-			// Exchanges score 0 and aren't a bingo - nothing to add for that case.
-
-			if (i+1)%100 == 0 {
-				fmt.Printf("Completed %d/%d iterations...\n", i+1, req.Iterations)
-			}
-		}
-	}
-
-	averageScore := float64(totalScore) / float64(req.Iterations)
-	bingoPercent := float64(totalBingos) / float64(req.Iterations) * 100.0
-
-	response := BulkMoveGenResponse{
-		Iterations:       req.Iterations,
-		AverageScore:     averageScore,
-		BingoPercent:     bingoPercent,
-		TotalBingos:      totalBingos,
-		TotalScore:       totalScore,
-		Lexicon:          lexiconName,
-		IterationDetails: iterationDetails,
-	}
-
-	fmt.Printf("Bulk move generation complete. Average score: %.2f, Bingo rate: %.2f%%\n",
-		averageScore, bingoPercent)
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
-}
-
 // toDetailedMove converts a Macondo move into the client-facing renderable shape.
 func toDetailedMove(m *macondomove.Move, bd *board.GameBoard, alph *tilemapping.TileMapping) *DetailedMove {
 	row, col, vertical := m.CoordsAndVertical()
@@ -1525,27 +1207,6 @@ func removeRackFromPool(pool, rack string) string {
 	return remaining.String()
 }
 
-// generateRackWithFixedLeave builds a rack that always includes fixedLeave, then
-// fills with random tiles from pool up to targetSize (or fewer if the pool is short).
-// Returns the plain rack string alongside the *tilemapping.Rack since leave-value
-// scoring (removeRackFromPool) needs the string, not the tilemapping type.
-func generateRackWithFixedLeave(pool, fixedLeave string, targetSize int, alph *tilemapping.TileMapping) (string, *tilemapping.Rack) {
-	if fixedLeave == "" {
-		return generateRandomRack(pool, targetSize, alph)
-	}
-
-	leaveRunes := []rune(fixedLeave)
-	if len(leaveRunes) >= targetSize {
-		s := string(leaveRunes[:targetSize])
-		return s, tilemapping.RackFromString(s, alph)
-	}
-
-	need := targetSize - len(leaveRunes)
-	fill := drawRandomTiles(pool, need)
-	s := fixedLeave + fill
-	return s, tilemapping.RackFromString(s, alph)
-}
-
 // drawRandomTiles returns up to n random tiles from pool (fewer if pool is shorter).
 func drawRandomTiles(pool string, n int) string {
 	if n <= 0 || pool == "" {
@@ -1563,14 +1224,4 @@ func drawRandomTiles(pool string, n int) string {
 		shuffled[i], shuffled[j] = shuffled[j], shuffled[i]
 	})
 	return string(shuffled[:n])
-}
-
-// generateRandomRack creates a random rack of specified size from the given tile pool.
-// Returns the plain rack string alongside the *tilemapping.Rack (see generateRackWithFixedLeave).
-func generateRandomRack(tilePool string, size int, alph *tilemapping.TileMapping) (string, *tilemapping.Rack) {
-	fill := drawRandomTiles(tilePool, size)
-	if len([]rune(fill)) < size {
-		return "", nil // Not enough tiles in pool
-	}
-	return fill, tilemapping.RackFromString(fill, alph)
 }

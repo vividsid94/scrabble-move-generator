@@ -37,13 +37,9 @@ package main
 
 import (
 	"bufio"
-	"crypto/sha256"
 	_ "embed"
-	"encoding/hex"
-	"encoding/json"
 	"math"
 	"math/rand"
-	"net/http"
 	"runtime"
 	"sort"
 	"strconv"
@@ -249,6 +245,9 @@ type champWorker struct {
 	lead float64
 	// parts: what happened in the last playout, for Coach's reasons.
 	parts playoutParts
+	// onReply, if set, is called with the opponent's first play just before it
+	// goes on the board (/analyze's reply numbers).
+	onReply func(*macondomove.Move)
 }
 
 // playoutParts splits a playout up: the opponent's reply, your next play and
@@ -351,6 +350,9 @@ func (w *champWorker) playout(root *champRoot, cand *champChoice) (float64, floa
 				bingo = 1
 			}
 			if turn == 0 {
+				if w.onReply != nil {
+					w.onReply(c.m)
+				}
 				w.parts.reply, w.parts.replyBingo, w.parts.lane = float64(c.score), bingo, laneOf(c.m)
 			} else {
 				w.parts.next, w.parts.nextBingo = float64(c.score), bingo
@@ -491,14 +493,11 @@ func champRank(root *champRoot, cands []champChoice, cfg champConfig) ([]*champS
 // --- The guard ----------------------------------------------------------------------
 // One press uses many cores for several seconds, so Wilma mustn't be able
 // to starve the rest of the service (Wally's moves, Ask Wally, the other
-// endpoints): one sim at a time, on at most half the cores, and the same
-// position asked again is answered from a short-lived cache.
+// endpoints): one sim at a time, on at most half the cores.
 
-// champSlot holds the one running sim; a second request waits briefly for
-// it, then gets 503 "busy".
+// champSlot holds the one running sim; a second request waits for it (analyze.go).
 var champSlot = make(chan struct{}, 1)
 
-const champSlotWait = 3 * time.Second
 
 func champWorkerCount() int {
 	n := runtime.NumCPU() / 2
@@ -509,111 +508,14 @@ func champWorkerCount() int {
 }
 
 const (
-	champCacheTTL = 10 * time.Minute
-	champCacheMax = 256
-)
-
-type champCacheEntry struct {
-	resp    ChampMovesResponse
-	expires time.Time
-}
-
-var (
-	champCacheMu sync.Mutex
-	champCache   = map[string]champCacheEntry{}
-)
-
-// champCacheKey identifies a request: the position plus the settings.
-func champCacheKey(req ChampMovesRequest) string {
-	b, _ := json.Marshal(req)
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
-}
-
-func champCacheGet(key string) (ChampMovesResponse, bool) {
-	champCacheMu.Lock()
-	defer champCacheMu.Unlock()
-	e, ok := champCache[key]
-	if !ok || time.Now().After(e.expires) {
-		delete(champCache, key)
-		return ChampMovesResponse{}, false
-	}
-	return e.resp, true
-}
-
-func champCachePut(key string, resp ChampMovesResponse) {
-	champCacheMu.Lock()
-	defer champCacheMu.Unlock()
-	now := time.Now()
-	if len(champCache) >= champCacheMax {
-		// Drop the expired ones; if that isn't enough, the one closest to expiring.
-		oldestKey, oldest := "", now.Add(champCacheTTL+time.Hour)
-		for k, e := range champCache {
-			if now.After(e.expires) {
-				delete(champCache, k)
-			} else if e.expires.Before(oldest) {
-				oldestKey, oldest = k, e.expires
-			}
-		}
-		if len(champCache) >= champCacheMax && oldestKey != "" {
-			delete(champCache, oldestKey)
-		}
-	}
-	champCache[key] = champCacheEntry{resp: resp, expires: now.Add(champCacheTTL)}
-}
-
-// --- The endpoint -----------------------------------------------------------------
-
-type ChampMovesRequest struct {
-	Rack  string     `json:"rack"`
-	Board [][]string `json:"board"`
-	// Unseen is every tile not on the board or your rack: the bag plus the
-	// opponent's rack, e.g. "AEEIOR?..." (blanks as '?').
-	Unseen        string `json:"unseen"`
-	MyScore       int    `json:"myScore"`
-	OpponentScore int    `json:"opponentScore"`
-	Lexicon       string `json:"lexicon,omitempty"`
-	// Optional tuning; defaults are below.
-	Candidates    int     `json:"candidates,omitempty"`
-	MinIterations int     `json:"minIterations,omitempty"`
-	MaxIterations int     `json:"maxIterations,omitempty"`
-	Seconds       float64 `json:"seconds,omitempty"`
-}
-
-type ChampCandidate struct {
-	Move Move `json:"move"`
-	// WinChance is 0-1 for the player to move.
-	WinChance float64 `json:"winChance"`
-	// AvgSpreadGain is the average change in the score difference over the
-	// playout (positive = you gained on the opponent).
-	AvgSpreadGain float64 `json:"avgSpreadGain"`
-	Iterations    int     `json:"iterations"`
-	// StaticRank is where the move stood by score + leave alone (1 = best).
-	StaticRank int `json:"staticRank"`
-}
-
-type ChampMovesResponse struct {
-	Moves      []ChampCandidate `json:"moves"`
-	Plies      int              `json:"plies"` // -1 = played to the end of the game
-	Iterations int              `json:"iterations"`
-	ElapsedMs  int64            `json:"elapsedMs"`
-	TimedOut   bool             `json:"timedOut"`
-	Workers    int              `json:"workers"`
-	Cached     bool             `json:"cached,omitempty"` // answered from the cache, no new sims
-	Lexicon    string           `json:"lexicon,omitempty"`
-}
-
-const (
 	champDefaultCandidates = 14
-	champMaxCandidates     = 33
+	champMaxCandidates     = 33 // Quackle never looks past 33
 	// Quackle's Championship Player uses 132 / 330 because it's single-
 	// threaded with 66 seconds; across all cores we can afford far more,
 	// which takes a candidate's win chance from about +/-4 points to
 	// about +/-1.5.
-	champDefaultMinIter    = 1000
-	champDefaultMaxIter    = 2500
-	champDefaultSeconds    = 15.0
-	champMaxSeconds        = 30.0
+	champDefaultMinIter = 1000
+	champDefaultMaxIter = 2500
 )
 
 func champChoiceToMove(c champChoice, bd *board.GameBoard) Move {
@@ -629,135 +531,4 @@ func champChoiceToMove(c champChoice, bd *board.GameBoard) Move {
 		Leave: c.leave, LeaveValue: c.total - float64(c.score), TotalValue: c.total,
 		Direction: detailed.Direction, StartPosition: detailed.StartPosition, Tiles: detailed.Tiles,
 	}
-}
-
-func champMovesHandler(w http.ResponseWriter, r *http.Request) {
-	setCORSHeaders(w, r)
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req ChampMovesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
-		return
-	}
-	req.Rack = strings.ToUpper(req.Rack)
-	req.Unseen = strings.ToUpper(req.Unseen)
-	rackLen, unseenLen := len([]rune(req.Rack)), len([]rune(req.Unseen))
-	if rackLen == 0 || rackLen > 7 {
-		http.Error(w, "Rack must have 1-7 tiles", http.StatusBadRequest)
-		return
-	}
-	if len(req.Board) != 15 {
-		http.Error(w, "Board must have 15 rows", http.StatusBadRequest)
-		return
-	}
-	for i := range req.Board {
-		if len(req.Board[i]) != 15 {
-			http.Error(w, "Each board row must have 15 columns", http.StatusBadRequest)
-			return
-		}
-	}
-	// The middle game only: the bag (unseen minus the opponent's 7) needs 3+.
-	if unseenLen-7 < 3 {
-		http.Error(w, "Champ sims need 3 or more tiles in the bag", http.StatusBadRequest)
-		return
-	}
-
-	gd, lexiconName, err := resolveLexicon(req.Lexicon)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	bd := board.MakeBoard(board.CrosswordGameBoard)
-	tilesPlayed := 0
-	for row := 0; row < 15; row++ {
-		for col := 0; col < 15; col++ {
-			if tile := req.Board[row][col]; tile != "" {
-				if ml, err := alph.Val(tile); err == nil {
-					bd.SetLetter(row, col, ml)
-					tilesPlayed++
-				}
-			}
-		}
-	}
-	if tilesPlayed+rackLen+unseenLen != 100 {
-		http.Error(w, "Board + rack + unseen must add up to 100 tiles", http.StatusBadRequest)
-		return
-	}
-	bd.TestSetTilesPlayed(tilesPlayed)
-	cross_set.GenAllCrossSets(bd, gd, ld)
-	bd.UpdateAllAnchors()
-
-	// Same position, same settings: the saved answer.
-	cacheKey := champCacheKey(req)
-	if cached, ok := champCacheGet(cacheKey); ok {
-		cached.Cached = true
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(cached)
-		return
-	}
-	// One sim at a time.
-	select {
-	case champSlot <- struct{}{}:
-		defer func() { <-champSlot }()
-	case <-time.After(champSlotWait):
-		http.Error(w, "Wilma is busy with another position - try again in a few seconds", http.StatusServiceUnavailable)
-		return
-	case <-r.Context().Done():
-		return
-	}
-
-	cfg := champConfig{candidates: champDefaultCandidates, minIterations: champDefaultMinIter, maxIterations: champDefaultMaxIter}
-	if req.Candidates > 0 {
-		cfg.candidates = min(req.Candidates, champMaxCandidates)
-	}
-	if req.MinIterations > 0 {
-		cfg.minIterations = req.MinIterations
-	}
-	if req.MaxIterations > 0 {
-		cfg.maxIterations = req.MaxIterations
-	}
-	if cfg.maxIterations < cfg.minIterations {
-		cfg.maxIterations = cfg.minIterations
-	}
-	seconds := champDefaultSeconds
-	if req.Seconds > 0 {
-		seconds = math.Min(req.Seconds, champMaxSeconds)
-	}
-	cfg.budget = time.Duration(seconds * float64(time.Second))
-
-	bagLen := unseenLen - 7
-	root := &champRoot{gd: gd, bd: bd, rack: req.Rack, unseen: []rune(req.Unseen), myScore: req.MyScore, oppScore: req.OpponentScore, plies: 2}
-	if bagLen <= 14 {
-		root.plies = -1
-	}
-
-	start := time.Now()
-	cands := champCandidates(gd, bd, req.Rack, bagLen)
-	ranked, timedOut := champRank(root, cands, cfg)
-
-	resp := ChampMovesResponse{Plies: root.plies, TimedOut: timedOut, Workers: champWorkerCount(), Lexicon: lexiconName}
-	for _, st := range ranked {
-		resp.Iterations += st.n
-		gain := 0.0
-		if st.n > 0 {
-			gain = st.spreadSum/float64(st.n) - float64(req.MyScore-req.OpponentScore)
-		}
-		resp.Moves = append(resp.Moves, ChampCandidate{
-			Move: champChoiceToMove(st.choice, bd), WinChance: st.win(), AvgSpreadGain: gain,
-			Iterations: st.n, StaticRank: st.staticRank,
-		})
-	}
-	resp.ElapsedMs = time.Since(start).Milliseconds()
-	if !timedOut {
-		champCachePut(cacheKey, resp)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
 }

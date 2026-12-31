@@ -15,17 +15,16 @@ import (
 // paths refuse any request without that key; unset, they stay open (local
 // testing, and the window while the browser and whiffers-api switch over).
 var internalOnlyPaths = map[string]bool{
-	"/bulk-move-gen":         true,
+	"/analyze":               true,
+	"/worst-case":            true,
 	"/solve-endgame":         true,
 	"/solve-endgame-exact":   true,
 	"/solve-endgame-explain": true,
 	"/endgame-run":           true,
 	"/simulate-series":       true,
-	"/champ-moves":           true,
 	"/coach-grade":           true,
 	"/winny-move":            true,
 	"/mini-bot-turn":         true,
-	"/defense-sim":           true,
 	"/game-top-moves":        true,
 }
 

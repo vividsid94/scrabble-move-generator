@@ -142,83 +142,29 @@ Find all words that can be formed from the given letters (subanagrams).
 }
 ```
 
-### POST `/bulk-move-gen`
+### POST `/analyze`
 
-Generate statistics on move quality by testing random racks from a tile pool.
+Analysis's sim (`analyze.go`): your top moves by win chance, streamed as one
+JSON object per line while it runs. Takes `rack`, `board`, `unseen`,
+`myScore`, `opponentScore`, `lexicon`.
 
-**Request:**
-```json
-{
-  "board": [15x15 array of strings],
-  "tilePool": "AABCDEFGHIJKLMNOPQRSTUVWXYZ",
-  "premiumSquares": [
-    {"row": 7, "col": 7, "type": "REGULAR"}
-  ],
-  "iterations": 1000,
-  "includeMoveDetails": false
-}
-```
+- `moves` + `iterations`: only those moves, that many playouts each (more
+  playouts for moves already simmed, or a move you typed in).
+- `repliesOnly`: just the opponent's reply, no win chance. Always on with 1 or
+  2 tiles in the bag.
+- `withReplies`: also list the replies themselves (Lane Iso).
 
-**Response (default / `includeMoveDetails` absent or false):**
-```json
-{
-  "iterations": 1000,
-  "averageScore": 28.07,
-  "bingoPercent": 9.80,
-  "totalBingos": 98,
-  "totalScore": 28074,
-  "lexicon": "NWL23"
-}
-```
+Lines: `{"type":"moves"}`, then `{"type":"round"}` lines whose numbers are new
+since the last one (add them up), then `{"type":"done"}`.
 
-When `includeMoveDetails` is omitted or `false`, behavior matches the original aggregate-only path (single random rack → top move stats). No `iterationDetails` field is returned.
+### POST `/worst-case`
 
-**Optional `ourLeave` (only used with `includeMoveDetails: true`):**
-
-Pin tiles on our reply rack every iteration. Example: `"ourLeave": "QZ"` → each `ourReply` uses rack `QZ` + 5 random tiles drawn from `tilePool` minus that iteration’s opponent rack. Opponent racks stay fully random. If omitted, both sides still get fully random racks.
-
-**Response (with `"includeMoveDetails": true`):**
-
-Runs a two-ply simulation per iteration: opponent’s best reply on the given board, then our best reply after that play is placed. Aggregates (`totalScore`, `averageScore`, `totalBingos`, `bingoPercent`) are taken from **our reply**. Also returns `iterationDetails` with one entry per iteration:
-
-```json
-{
-  "iterations": 2,
-  "averageScore": 31.5,
-  "bingoPercent": 0,
-  "totalBingos": 0,
-  "totalScore": 63,
-  "lexicon": "NWL23",
-  "iterationDetails": [
-    {
-      "opponentMove": {
-        "word": "QI",
-        "score": 22,
-        "direction": "right",
-        "startPosition": "8H",
-        "tiles": [
-          {"row": 7, "col": 7, "letter": "Q", "isNew": true, "isBlank": false},
-          {"row": 7, "col": 8, "letter": "I", "isNew": true, "isBlank": false}
-        ]
-      },
-      "ourReply": {
-        "word": "QI",
-        "score": 11,
-        "direction": "down",
-        "startPosition": "H8",
-        "tiles": [
-          {"row": 7, "col": 7, "letter": "Q", "isNew": false, "isBlank": false},
-          {"row": 8, "col": 7, "letter": "I", "isNew": true, "isBlank": false}
-        ]
-      }
-    }
-  ]
-}
-```
-
-If a side has no legal play in an iteration, that side’s move field is `null`. Prefer a small `iterations` value when requesting details (payload grows with each iteration).
-
-**Note:** `premiumSquares` is optional. If omitted, uses standard board layout.
+Every bingo the unseen tiles can make on a board (`worst_case.go`), worked out
+exactly: points, and the chance the opponent holds it. Takes `board` (after your
+move), `unseen`, `lexicon`, and optionally `spot` (`{"mode":"row","index":3}`,
+`"column"`, or `{"mode":"cells","cells":[[7,3],[7,4]]}`) and `sort` (`points` or
+`chance`). Returns the first 100, how many there are, and the chance of holding
+at least one.
 
 ### POST `/mini-bot-turn`
 
