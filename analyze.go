@@ -18,12 +18,16 @@ package main
 //                playouts each. The browser adds them to what it has. Also
 //                how a move you type in yourself is simmed.
 //   repliesOnly  just the opponent's reply, no win chance: much cheaper.
-//                Always used with 1 or 2 tiles in the bag, where Wilma's
-//                method doesn't apply.
+//
+// With 1 or 2 tiles in the bag Wilma's method doesn't apply: the win chances
+// come from the PEG solver (peg_solver.go), which also picks the first look's
+// moves, and the playouts are only for the replies.
 //
 // The answer is one JSON object per line: {"type":"moves"}, then
 // {"type":"round"} lines whose numbers are new since the last one, then
 // {"type":"done"} (or {"type":"error"}, if the wait for a free slot ran out).
+// The PEG solver adds {"type":"progress"} lines before "moves", and
+// {"type":"peg"} lines, each replacing the one before.
 
 import (
 	"context"
@@ -82,6 +86,8 @@ const (
 	analyzeSeconds     = 15.0
 	analyzeEvery       = 700 * time.Millisecond // between streamed lines
 	analyzeSlotWait    = 20 * time.Second
+	pegShortSeconds    = 4.0 // picking the moves to solve
+	pegDeepSeconds     = 9.0 // solving them
 )
 
 type replyKey struct {
@@ -389,7 +395,8 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 		bad("Board + rack + unseen must add up to 100 tiles")
 		return
 	}
-	repliesOnly := req.RepliesOnly || bagLen < 3
+	repliesOnly := req.RepliesOnly || bagLen <= pegMaxBag
+	usePeg := !req.RepliesOnly && bagLen <= pegMaxBag
 
 	cands := champCandidates(gd, bd, req.Rack, bagLen)
 	if len(req.Moves) > 0 {
@@ -397,8 +404,8 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 			bad(err.Error())
 			return
 		}
-	} else if len(cands) > analyzeCandidates {
-		cands = cands[:analyzeCandidates]
+	} else if limit := map[bool]int{true: pegQuickMoves, false: analyzeCandidates}[usePeg]; len(cands) > limit {
+		cands = cands[:limit]
 	}
 
 	root := &champRoot{gd: gd, bd: bd, rack: req.Rack, unseen: unseen, myScore: req.MyScore, oppScore: req.OpponentScore, plies: 2}
@@ -408,7 +415,6 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 	case bagLen <= 14:
 		root.plies = -1
 	}
-	// The list goes out before any simming, so it shows at once.
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	enc := json.NewEncoder(w)
 	flusher, _ := w.(http.Flusher)
@@ -418,11 +424,21 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
-	moves := make([]Move, len(cands))
-	for i := range cands {
-		moves[i] = champChoiceToMove(cands[i], bd)
+	sendMoves := func(draws [][2]any) {
+		moves := make([]Move, len(cands))
+		for i := range cands {
+			moves[i] = champChoiceToMove(cands[i], bd)
+		}
+		line := map[string]any{"type": "moves", "moves": moves, "repliesOnly": repliesOnly, "plies": root.plies, "lexicon": lexiconName}
+		if usePeg {
+			line["peg"], line["draws"] = true, draws
+		}
+		send(line)
 	}
-	send(map[string]any{"type": "moves", "moves": moves, "repliesOnly": repliesOnly, "plies": root.plies, "lexicon": lexiconName})
+	// The list goes out before any simming, so it shows at once.
+	if !usePeg {
+		sendMoves(nil)
+	}
 
 	// One sim at a time, shared with the rest of Wilma.
 	select {
@@ -436,15 +452,46 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	start := time.Now()
+	sent := start
+	var peg *pegSolver
+	if usePeg {
+		peg = newPegSolver(r.Context(), root, cands, champWorkerCount())
+		if len(req.Moves) == 0 {
+			peg.shortlist(analyzeCandidates, time.Duration(pegShortSeconds*float64(time.Second)), func(done float64) {
+				if time.Since(sent) >= analyzeEvery {
+					sent = time.Now()
+					send(map[string]any{"type": "progress", "progress": math.Round(300*done) / 1000})
+				}
+			})
+			chosen := make([]champChoice, len(peg.moves))
+			for i, m := range peg.moves {
+				chosen[i], m.index = m.choice, i
+			}
+			cands = chosen
+		} else {
+			peg.pass(0, time.Now().Add(2*time.Second), false, nil)
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+		draws := make([][2]any, len(peg.draws))
+		for i, d := range peg.draws {
+			draws[i] = [2]any{d.tiles, d.ways}
+		}
+		sendMoves(draws)
+	}
+	sendPeg := func(progress float64) {
+		sent = time.Now()
+		send(map[string]any{"type": "peg", "results": peg.stats(), "progress": math.Round(progress*1000) / 1000, "elapsedMs": time.Since(start).Milliseconds()})
+	}
 	sim := &analyzeSim{
 		root: root, cands: cands, totals: make([]analyzeTally, len(cands)), fresh: make([]analyzeTally, len(cands)),
-		withReplies: req.WithReplies, deadline: start.Add(time.Duration(analyzeSeconds * float64(time.Second))), ctx: r.Context(),
+		withReplies: req.WithReplies, deadline: time.Now().Add(time.Duration(analyzeSeconds * float64(time.Second))), ctx: r.Context(),
 	}
 	for i := 0; i < champWorkerCount(); i++ {
 		sim.workers = append(sim.workers, newChampWorker(root, start.UnixNano()+int64(i)*7919))
 	}
 
-	sent := start
 	flush := func(progress float64, force bool) {
 		if !force && time.Since(sent) < analyzeEvery {
 			return
@@ -461,6 +508,9 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		byTime := time.Since(start).Seconds() / analyzeSeconds
+		if usePeg {
+			byTime = 0
+		}
 		send(map[string]any{
 			"type": "round", "stats": stats, "elapsedMs": time.Since(start).Milliseconds(),
 			"progress": math.Round(math.Min(1, math.Max(progress, byTime))*1000) / 1000,
@@ -480,6 +530,18 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 		everyone[i] = i
 	}
 	switch {
+	case usePeg && len(peg.moves) == 0:
+	case usePeg:
+		sendPeg(0.3)
+		sim.deadline = time.Now().Add(3 * time.Second)
+		run(everyone, analyzeRepliesIter, 0.3, 0.4)
+		flush(0.4, true)
+		peg.pass(pegMaxPly, time.Now().Add(time.Duration(pegDeepSeconds*float64(time.Second))), false, func(done, all int) {
+			if time.Since(sent) >= analyzeEvery {
+				sendPeg(0.4 + 0.6*float64(done)/float64(all))
+			}
+		})
+		sendPeg(1)
 	case len(req.Moves) > 0:
 		n := req.Iterations
 		if n <= 0 {
@@ -498,7 +560,7 @@ func analyzeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	flush(1, true)
-	send(map[string]any{"type": "done", "elapsedMs": time.Since(start).Milliseconds(), "timedOut": time.Now().After(sim.deadline)})
+	send(map[string]any{"type": "done", "elapsedMs": time.Since(start).Milliseconds(), "timedOut": !usePeg && time.Now().After(sim.deadline)})
 	total := 0
 	for i := range sim.totals {
 		total += sim.totals[i].n

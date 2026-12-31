@@ -246,6 +246,9 @@ type analyzeLine struct {
 	Progress    float64       `json:"progress"`
 	ElapsedMs   int64         `json:"elapsedMs"`
 	TimedOut    bool          `json:"timedOut"`
+	Peg         bool          `json:"peg"`
+	Draws       [][2]any      `json:"draws"`
+	Results     []PegStat     `json:"results"`
 }
 
 func postAnalyze(t *testing.T, req AnalyzeRequest) (int, []analyzeLine, string) {
@@ -292,6 +295,9 @@ func TestAnalyze(t *testing.T) {
 		code, lines, raw := postAnalyze(t, req)
 		if code != http.StatusOK {
 			t.Fatalf("%d %s", code, raw)
+		}
+		for len(lines) > 0 && lines[0].Type == "progress" {
+			lines = lines[1:] // the PEG solver picking its moves
 		}
 		if lines[0].Type != "moves" || lines[len(lines)-1].Type != "done" {
 			t.Fatalf("lines out of order")
@@ -430,7 +436,7 @@ func TestAnalyze(t *testing.T) {
 			continue
 		}
 		_, got, lines = run(last, nil)
-		if lines[0].RepliesOnly != (bag < 3) || got[0].n == 0 {
+		if lines[0].RepliesOnly != (bag < 3) || lines[0].Peg != (bag < 3) || got[0].n == 0 {
 			t.Errorf("bag %d: repliesOnly %v, %d playouts", bag, lines[0].RepliesOnly, got[0].n)
 		}
 		late++
